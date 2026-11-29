@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Business OS</title>
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Digital Store</title>
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
 <style>
@@ -93,7 +93,7 @@ ${b.discount>0?`<p class="flex justify-between"><span>Discount</span><span>−${
 <div class="mt-3 flex gap-2 print:hidden"><button class="b flex-1" onclick="print()">Print / Save PDF</button><button class="b b2 flex-1" onclick="S.rc=null;render()">Close</button></div></div></div>`;
 const warn=()=>{const l=S.P.filter(p=>+p.stock<=+p.min_stock);return l.length?`<p class="mb-3 rounded-lg bg-amber-500/20 p-2 text-sm font-semibold">⚠ Low stock: ${l.map(p=>esc(p.name)+" ("+p.stock+")").join(", ")}</p>`:""};
 const V={
-auth(){return `<div class="mx-auto mt-10 max-w-sm space-y-3"><h1 class="text-3xl font-extrabold">AI Business OS</h1><p class="opacity-70">Billing, stock and sales for your shop.</p>
+auth(){return `<div class="mx-auto mt-10 max-w-sm space-y-3"><h1 class="text-3xl font-extrabold">Digital Store</h1><p class="opacity-70">Billing, stock and sales for your shop.</p>
  <h2 class="pt-2 text-xl font-bold">${S.signup?"Create account":"Log in"}</h2>${S.signup?'<input id="fn" class="in" placeholder="Your name">':""}
  <input id="em" type="email" class="in" placeholder="Email" autocomplete="email"><input id="pw" type="password" class="in" placeholder="Password (6+ characters)" autocomplete="${S.signup?"new-password":"current-password"}">
  <button class="b w-full" onclick="auth()">${S.signup?"Sign up":"Log in"}</button><button class="w-full underline" onclick="S.signup=!S.signup;render()">${S.signup?"Have an account? Log in":"New shop? Create account"}</button></div>`},
