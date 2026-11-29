@@ -1,0 +1,318 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Digital Store</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
+<style>
+:root{--bg:#f6f1e7;--fg:#1d2b27;--card:#fffdf8;--a:#0f5c4d;--ac:#e08a00;--ln:#1d2b2722}
+@media(prefers-color-scheme:dark){:root{--bg:#121a18;--fg:#ece8dc;--card:#1b2623;--a:#3fb59d;--ln:#ece8dc22}}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.c{background:var(--card);border:1px solid var(--ln);border-radius:.9rem;padding:1rem}
+.in{width:100%;border:1.5px solid var(--ln);border-radius:.6rem;padding:.55rem .7rem;background:var(--card);color:var(--fg)}
+.b{border-radius:.6rem;padding:.55rem 1rem;font-weight:700;background:var(--a);color:#fff}.b2{background:transparent;color:var(--fg);border:1.5px solid var(--ln)}
+.k{font-family:ui-monospace,Menlo,monospace}
+:root[data-theme=dark]{--bg:#121a18;--fg:#ece8dc;--card:#1b2623;--a:#3fb59d;--ln:#ece8dc22}
+:root[data-theme=light]{--bg:#f6f1e7;--fg:#1d2b27;--card:#fffdf8;--a:#0f5c4d;--ln:#1d2b2722}
+.bar{background:var(--a);border-radius:.3rem .3rem 0 0;min-height:2px}
+@media print{#rc{max-height:none!important;overflow:visible!important}}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--ac)}
+@media print{body *{visibility:hidden}#rc,#rc *{visibility:visible}#rc{position:absolute;left:0;top:0;width:100%}}
+</style><script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script><script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script></head><body><div id="app"></div><script>
+/* ===== CONFIG: paste your Supabase project values (Settings → API). Use the anon/publishable key ONLY. ===== */
+const SUPABASE_URL="https://wktaggzgwqgpgnteuiue.supabase.co",SUPABASE_ANON_KEY="sb_publishable_Wymr4RfpoB-rOkfYg-lxog_cFzLMLP1";
+
+const $=s=>document.querySelector(s),app=$("#app"),v=id=>$("#"+id).value.trim(),
+esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])),
+rs=n=>"₹"+Number(n||0).toLocaleString("en-IN",{maximumFractionDigits:2}),fmt=d=>new Date(d).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"}),
+r2=n=>Math.round(n*100)/100,sum=(a,f)=>a.reduce((s,x)=>s+f(x),0);
+const sb=SUPABASE_URL?supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY):null;
+const S={user:null,biz:null,role:null,view:"auth",P:[],C:[],B:[],I:[],due:0,cart:[],disc:0,pay:"cash",cust:"",key:crypto.randomUUID(),editId:null,rc:null,msg:"",ok:false,signup:false,q:""};
+const NAV=[["dashboard"],["billing"],["products"],["customers"],["bills"],["reports"],["subscription"],["settings"]];
+const say=(m,g=false)=>{S.msg=m;S.ok=g};
+const errm=e=>({subscription_expired_or_suspended:"Trial/subscription expired or account suspended. Writes are locked.",forbidden:"You are not allowed to do this."}[e.message]||(e.code==="23505"?"This barcode already exists for another product.":e.message));
+
+/* ---------- boot & auth ---------- */
+async function boot(){if(!sb)return render();const{data:{session}}=await sb.auth.getSession();S.user=session?.user||null;if(!S.user){S.view="auth";return render()}
+ const{data,error}=await sb.from("memberships").select("role,businesses(*)").eq("user_id",S.user.id);
+ if(error){say(errm(error));return render()}
+ if(!data.length){S.view="setup";return render()}
+ S.biz=data[0].businesses;S.role=data[0].role;S.isAdmin=!!(await sb.rpc("is_platform_admin")).data;await loadPend();await go("dashboard")}
+async function auth(){const e=v("em"),p=$("#pw").value;S.em=e;if(!e||p.length<(S.signup?8:1))return say(S.signup?"Enter email and a password of 8+ characters.":"Enter your email and password."),render();
+ if(S.signup){const{data,error}=await sb.auth.signUp({email:e,password:p,options:{data:{full_name:v("fn")}}});if(error)return say(error.message),render();
+  if(!data.session){say("Account created. Confirm the email we sent, then log in.",true);S.signup=false;return render()}}
+ else{const{error}=await sb.auth.signInWithPassword({email:e,password:p});if(error)return say(error.message),render()}
+ await boot()}
+async function logout(){await sb.auth.signOut();Object.assign(S,{user:null,biz:null,view:"auth",cart:[]});render()}
+async function setup(){const n=v("bn");if(n.length<2)return say("Enter your shop name."),render();
+ const{error}=await sb.rpc("register_business",{p_name:n,p_address:v("ba")||null});if(error)return say(errm(error)),render();await boot()}
+
+/* ---------- data loading ---------- */
+async function load(){const b=S.biz.id,V=S.view;
+ if(["products","billing","dashboard"].includes(V)){const r=await sb.from("products").select("*").eq("business_id",b).eq("is_active",true).order("name");if(r.error)say(errm(r.error));S.P=r.data||[]}
+ if(V==="billing"){S.C=(await sb.from("customers").select("id,name,mobile,balance").eq("business_id",b).order("name")).data||[]}
+ if(V==="dashboard"){const d=new Date();d.setDate(1);d.setHours(0,0,0,0);
+  S.B=(await sb.from("bills").select("id,bill_no,total,status,customer_name,payment_method,created_at").eq("business_id",b).gte("created_at",d.toISOString()).order("created_at",{ascending:false}).limit(1000)).data||[];if(S.B.length>=1000)say("Showing the latest 1000 bills of this month; totals may be partial.");
+  const ids=S.B.filter(x=>x.status!=="cancelled").slice(0,150).map(x=>x.id);
+  S.I=ids.length?(await sb.from("bill_items").select("name,qty,unit_price,unit_cost,bill_id").in("bill_id",ids)).data||[]:[];
+  S.due=sum((await sb.from("customers").select("balance").eq("business_id",b)).data||[],x=>+x.balance)}}
+async function go(x){if(S.rec)x="newpw";if(S.role==="cashier"&&["reports","settings"].includes(x))x="dashboard";if(locked()&&S.pend)await loadPend();if(locked()&&!["subscription","settings","admin","newpw"].includes(x)){say("Your trial/subscription has expired. Renew to unlock shop features.");x="subscription"}S.view=x;await load();await load2();render();scrollTo(0,0);if(S.view==="products"&&S.nb&&$("#pb")){$("#pb").value=S.nb;S.nb="";$("#pn")?.focus()}}
+
+/* ---------- products / inventory ---------- */
+async function saveP(){const r={name:v("pn"),selling_price:+v("pp"),purchase_price:+v("pco")||0,tax_rate:+v("ptx")||0,unit:v("pu")||"pcs",min_stock:v("pm")===""?5:+v("pm"),barcode:v("pb")||null};
+ if(!r.name||v("pp")==="")return alert("Name and selling price are required.");
+ if(!(r.selling_price>=0)||!(r.purchase_price>=0)||!(r.tax_rate>=0&&r.tax_rate<=100)||!(r.min_stock>=0))return alert("Prices, tax (0-100) and minimum stock must be valid, non-negative numbers.");
+ {const d=r.barcode&&byCode(r.barcode);if(d&&d.id!==S.editId)return alert("This barcode is already used by \""+d.name+"\".")}
+ if(S.editId){const{error}=await sb.from("products").update(r).eq("id",S.editId);if(error)return alert(errm(error))}
+ else{r.business_id=S.biz.id;const{data,error}=await sb.from("products").insert(r).select("id").single();if(error)return alert(errm(error));
+  const o=+v("ps")||0;if(o>0){const e2=(await sb.rpc("adjust_stock",{p_product:data.id,p_delta:o,p_reason:"opening",p_note:null})).error;if(e2)say(errm(e2))}}
+ S.editId=null;await go("products")}
+async function adj(id){const d=+prompt("Quantity to ADD (e.g. 10) or REMOVE (e.g. -2):");if(!d)return;
+ const{error}=await sb.rpc("adjust_stock",{p_product:id,p_delta:d,p_reason:d>0?"purchase":"adjustment",p_note:null});if(error)say(errm(error));await go("products")}
+async function deact(id){if(!confirm("Remove this product from the active list? Past bills stay intact."))return;
+ const{error}=await sb.from("products").update({is_active:false}).eq("id",id);if(error)say(errm(error));await go("products")}
+function csv(){const h=["name","barcode","unit","purchase_price","selling_price","tax_rate","stock","min_stock"],q=x=>{x=String(x??"");if(/^[=+\-@\t\r]/.test(x)&&isNaN(x))x="'"+x;return'"'+x.replace(/"/g,'""')+'"'};
+ const t=[h.join(","),...S.P.map(p=>h.map(k=>q(p[k])).join(","))].join("\n"),a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t],{type:"text/csv"}));a.download="inventory.csv";a.click()}
+
+/* ---------- billing ---------- */
+const line=l=>{const p=S.P.find(x=>x.id===l.id),t=r2(l.q*p.selling_price);return{p,t,x:r2(t*p.tax_rate/100)}};
+function calc(){const L=S.cart.map(line),s=r2(sum(L,l=>l.t)),x=r2(sum(L,l=>l.x));return{s,x,tot:Math.max(0,r2(s+x-S.disc))}}
+function addP(id,q=1){const l=S.cart.find(x=>x.id===id);if(l){l.q=Math.round((l.q+q)*1000)/1000;if(l.q<=0)S.cart=S.cart.filter(x=>x!==l)}else if(q>0)S.cart.push({id,q});{const p=S.P.find(x=>x.id===id),c=S.cart.find(x=>x.id===id);if(p&&c&&c.q>+p.stock)say("Only "+p.stock+" "+p.unit+" of "+p.name+" in stock.")}render()}
+function sres(){const q=v("sq").toLowerCase();$("#sr").innerHTML=q?S.P.filter(p=>(p.name+(p.barcode||"")).toLowerCase().includes(q)).slice(0,8).map(p=>`<button class="b b2 m-1" onclick="addP('${p.id}')">${esc(p.name)} · ${rs(p.selling_price)} · ${p.stock} ${esc(p.unit)}</button>`).join(""):""}
+
+async function addC(){const name=(prompt("Customer name:")||"").trim();if(!name)return;const m=(prompt("Mobile (10 digits, optional):")||"").trim();if(m&&!/^\d{10}$/.test(m))return alert("Mobile must be exactly 10 digits.");
+ const{data,error}=await sb.from("customers").insert({business_id:S.biz.id,name,mobile:m||null}).select("id").single();if(error)return say(errm(error)),render();S.cust=data.id;await load();render()}
+async function saveBill(){if(!S.cart.length)return alert("Add items first.");const cu=S.cust,cr=S.pay==="credit";if(S.pay==="credit"&&!S.cust)return alert("Choose or add a customer for credit sales.");
+ if(!confirm("Save this bill? Stock will be reduced."))return;
+ const{data,error}=await sb.rpc("create_bill",{p_business:S.biz.id,p_items:S.cart.map(l=>({product_id:l.id,qty:l.q})),p_discount:S.disc,p_payment:S.pay,p_customer:S.cust||null,p_walkin_name:null,p_source:"manual",p_idempotency:S.key});
+ if(error)return say(errm(error)),render();
+ Object.assign(S,{cart:[],disc:0,cust:"",pay:"cash",key:crypto.randomUUID()});say("Bill "+data.bill_no+" saved",true);if(cr&&cu)await partPay(cu,data.bill_no);await showBill(data.id)}
+async function showBill(id){const[a,b]=await Promise.all([sb.from("bills").select("*").eq("id",id).single(),sb.from("bill_items").select("*").eq("bill_id",id)]);
+ if(a.error)return say(errm(a.error)),render();S.rc={...a.data,items:b.data||[]};if(a.data.customer_id)S.rc.mobile=((await sb.from("customers").select("mobile").eq("id",a.data.customer_id).maybeSingle()).data||{}).mobile||"";await load();render()}
+async function cancelB(id){const r=prompt("Reason for cancelling this bill (required):");if(!r)return;
+ const{error}=await sb.rpc("cancel_bill",{p_bill:id,p_reason:r});if(error)say(errm(error));else say("Bill cancelled and stock restored.",true);await go(S.view)}
+
+/* ---------- views ---------- */
+const receipt=b=>`<div class="fixed inset-0 z-20 grid place-items-center bg-black/50 p-4"><div id="rc" class="c max-h-[90vh] w-full max-w-sm overflow-auto k text-sm"><p class="text-center text-xl font-extrabold">${esc(S.biz.name)}</p>${[S.biz.address,S.biz.phone,S.biz.gstin&&"GSTIN "+S.biz.gstin].filter(Boolean).map(x=>`<p class="text-center text-xs">${esc(x)}</p>`).join("")}
+<p class="text-center">${esc(b.bill_no)} · ${fmt(b.created_at)}${b.status==="cancelled"?" · CANCELLED":""}</p><hr class="my-2">
+${b.items.map(i=>`<p class="flex justify-between"><span>${esc(i.name)} × ${i.qty}</span><span>${rs(i.line_total)}</span></p>`).join("")}<hr class="my-2">
+<p class="flex justify-between"><span>Subtotal</span><span>${rs(b.subtotal)}</span></p><p class="flex justify-between"><span>Tax</span><span>${rs(b.tax_total)}</span></p>
+${b.discount>0?`<p class="flex justify-between"><span>Discount</span><span>−${rs(b.discount)}</span></p>`:""}
+<p class="flex justify-between text-lg font-extrabold"><span>Total</span><span>${rs(b.total)}</span></p><p>Payment: ${esc(b.payment_method)}${b.status==="due"?" (DUE)":""}</p>
+${S.biz.receipt_footer?`<p class="mt-2 text-center text-xs">${esc(S.biz.receipt_footer)}</p>`:""}<div class="mt-3 flex gap-2 print:hidden"><button class="b flex-1" onclick="print()">Print / PDF</button><button class="b flex-1" onclick="shareBill()">WhatsApp</button><button class="b b2 flex-1" onclick="S.rc=null;render()">Close</button></div></div></div>`;
+const warn=()=>{const l=S.P.filter(p=>+p.stock<=+p.min_stock);return l.length?`<p class="mb-3 rounded-lg bg-amber-500/20 p-2 text-sm font-semibold">⚠ Low stock: ${l.map(p=>esc(p.name)+" ("+p.stock+")").join(", ")}</p>`:""};
+const V={
+auth(){return `<div class="mx-auto mt-10 max-w-sm space-y-3"><h1 class="text-3xl font-extrabold">Digital Store</h1><p class="opacity-70">Billing, stock and sales for your shop.</p>
+ <h2 class="pt-2 text-xl font-bold">${S.signup?"Create account":"Log in"}</h2>${S.signup?'<input id="fn" class="in" placeholder="Your name">':""}
+ <input id="em" type="email" class="in" placeholder="Email" autocomplete="email" value="${esc(S.em||"")}"><input id="pw" type="password" class="in" placeholder="Password (8+ characters)" autocomplete="${S.signup?"new-password":"current-password"}">
+ <button class="b w-full" onclick="this.disabled=true;auth()">${S.signup?"Sign up":"Log in"}</button><button class="w-full underline" onclick="S.signup=!S.signup;render()">${S.signup?"Have an account? Log in":"New shop? Create account"}</button>${S.signup?"":'<button class="w-full text-sm underline opacity-80" onclick="resetPw()">Forgot password?</button>'}</div>`},
+setup(){return `<div class="mx-auto mt-10 max-w-sm space-y-3"><h2 class="text-2xl font-extrabold">Register your shop</h2><p class="text-sm opacity-70">You get a 7-day free trial.</p>
+ <input id="bn" class="in" placeholder="Shop name"><input id="ba" class="in" placeholder="Address (optional)"><button class="b w-full" onclick="this.disabled=true;setup()">Create shop</button><button class="w-full underline" onclick="logout()">Log out</button></div>`},
+dashboard(){const ok=S.B.filter(b=>b.status!=="cancelled"),td=new Date().toDateString(),t=ok.filter(b=>new Date(b.created_at).toDateString()===td),
+ top={};S.I.forEach(i=>top[i.name]=(top[i.name]||0)+ +i.qty);const idset=new Set(S.I.map(i=>i.bill_id)),disc=0,
+ profit=sum(S.I,i=>(i.unit_price-i.unit_cost)*i.qty),days=Math.ceil((new Date(S.biz.trial_ends_at)-Date.now())/864e5),
+ K=(l,v,s="")=>`<div class="c"><p class="text-sm opacity-70">${l}</p><p class="k text-2xl font-extrabold">${v}</p><p class="text-xs opacity-70">${s}</p></div>`;
+ return warn()+`
+ <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">${K("Today's sales",rs(sum(t,b=>+b.total)),t.length+" bills")}${K("This month",rs(sum(ok,b=>+b.total)),ok.length+" bills")}
+ ${K("Products",S.P.length,S.P.filter(p=>+p.stock<=+p.min_stock).length+" low stock")}${K("Stock value (cost)",rs(sum(S.P,p=>p.stock*p.purchase_price)))}
+ ${K("Customer dues",rs(S.due))}${K("Est. gross profit",rs(profit),"estimate · before discounts"+(ok.length>150?" · latest 150 bills":""))}</div>
+ <div class="mt-4 grid gap-3 lg:grid-cols-2"><div class="c"><h2 class="font-extrabold">Top products (month)</h2>${Object.entries(top).sort((a,b)=>b[1]-a[1]).slice(0,5).map(([n,q])=>`<p class="flex justify-between border-b border-[var(--ln)] py-1"><span>${esc(n)}</span><b class="k">${q}</b></p>`).join("")||"<p class='opacity-70'>No sales yet.</p>"}</div>
+ <div class="c"><h2 class="font-extrabold">Recent bills</h2>${S.B.slice(0,8).map(b=>`<div class="flex items-center justify-between gap-2 border-b border-[var(--ln)] py-1 text-sm"><span class="${b.status==="cancelled"?"line-through opacity-60":""}">${esc(b.bill_no)} · ${esc(b.customer_name||"Walk-in")} · <b>${rs(b.total)}</b></span>
+ <span class="flex gap-1"><button class="b b2 !px-2 !py-0.5" onclick="showBill('${b.id}')">View</button>${b.status!=="cancelled"&&S.role!=="cashier"?`<button class="b b2 !px-2 !py-0.5" onclick="cancelB('${b.id}')">Cancel</button>`:""}</span></div>`).join("")||"<p class='opacity-70'>No bills yet.</p>"}</div></div>`},
+billing(){const m=calc();return warn()+`<div class="grid gap-4 lg:grid-cols-2"><div class="c space-y-2"><h2 class="font-extrabold">Add items</h2>
+ <div class="flex gap-2"><input id="sq" class="in min-w-0" placeholder="Search name/barcode, or use USB scanner" oninput="sres()" onkeydown="sk(event)" autofocus><button class="b whitespace-nowrap" onclick="scanOpen('bill')">📷 Scan</button></div><div id="sr"></div>
+ <p class="pt-2 text-xs opacity-70">Voice billing arrives in Phase 3. Prices and tax are always taken from the database when the bill is saved.</p></div>
+ <div class="c"><h2 class="text-xl font-extrabold">Bill</h2>${S.cart.map(l=>{const x=line(l);return `<div class="flex items-center justify-between gap-2 border-b border-[var(--ln)] py-2"><div class="min-w-0"><p class="truncate font-bold">${esc(x.p.name)}</p><p class="text-xs opacity-70">${rs(x.p.selling_price)} / ${esc(x.p.unit)}${l.q>x.p.stock?" · ⚠ stock "+x.p.stock:""}</p></div>
+ <div class="flex items-center gap-1"><button class="b b2 !px-2" onclick="addP('${l.id}',-1)">−</button><input type="number" min="0" step="any" class="in k !w-16 !px-1 text-center" value="${l.q}" onchange="setQ('${l.id}',this.value)" aria-label="Quantity"><button class="b b2 !px-2" onclick="addP('${l.id}',1)">+</button><b class="k w-20 text-right">${rs(x.t)}</b></div></div>`}).join("")||"<p class='py-4 opacity-70'>No items yet.</p>"}
+ <p class="mt-2 flex items-center justify-between">Discount ₹<input type="number" min="0" class="in !w-24" value="${S.disc}" onchange="S.disc=Math.max(0,+this.value||0);render()"></p>
+ <div class="mt-2 grid grid-cols-3 gap-1">${["cash","upi","credit"].map(x=>`<button class="b ${S.pay===x?"":"b2"}" onclick="S.pay='${x}';render()">${x==="credit"?"Credit (udhaar)":x.toUpperCase()}</button>`).join("")}</div>
+ ${S.pay==="credit"?`<div class="mt-2 flex gap-2"><select class="in" onchange="S.cust=this.value"><option value="">Choose customer</option>${S.C.map(c=>`<option value="${c.id}" ${S.cust===c.id?"selected":""}>${esc(c.name)} ${esc(c.mobile||"")}</option>`).join("")}</select><button class="b b2" onclick="addC()">+ New</button></div>`:""}
+ <p class="k mt-3 flex justify-between text-sm"><span>Subtotal</span><span>${rs(m.s)}</span></p><p class="k flex justify-between text-sm"><span>Tax</span><span>${rs(m.x)}</span></p>
+ <p class="k flex justify-between text-2xl font-extrabold"><span>Total</span><span>${rs(m.tot)}</span></p><button class="b mt-2 w-full py-3 text-lg" onclick="saveBill()">Save bill</button></div></div>`},
+products(){const e=S.editId?S.P.find(p=>p.id===S.editId)||{}:{},F=[["pn","Name","text",e.name],["pp","Selling price ₹","number",e.selling_price],["pco","Purchase price ₹","number",e.purchase_price],["ptx","Tax % (0 if none)","number",e.tax_rate],["pu","Unit (kg, pcs, L)","text",e.unit],["pm","Low-stock alert at","number",e.min_stock],["pb","Barcode","text",e.barcode]];
+ if(!S.editId)F.push(["ps","Opening stock","number",""]);
+ return warn()+`<div class="c grid gap-2 sm:grid-cols-2">${F.map(f=>`<label class="text-xs opacity-80">${f[1]}<input id="${f[0]}" type="${f[2]}" step="any" class="in" value="${esc(f[3])}"></label>`).join("")}
+ <div class="flex items-end gap-2"><button class="b" onclick="saveP()">${S.editId?"Update":"Add product"}</button>${S.editId?'<button class="b b2" onclick="S.editId=null;render()">Cancel</button>':""}<button class="b b2" onclick="scanFor('pb')">📷 Scan barcode</button><button class="b b2" onclick="csv()">Export CSV</button></div></div>
+ <div class="mt-3 space-y-2">${S.P.map(p=>`<div class="c flex flex-wrap items-center justify-between gap-2"><div><p class="font-bold">${esc(p.name)}</p><p class="k text-sm ${+p.stock<=+p.min_stock?"font-bold text-amber-600":"opacity-70"}">${rs(p.selling_price)} · stock ${p.stock} ${esc(p.unit)}${+p.stock<=+p.min_stock?" · LOW":""}</p></div>
+ <div class="flex gap-2"><button class="b b2" onclick="adj('${p.id}')">± Stock</button><button class="b b2" onclick="S.editId='${p.id}';render();scrollTo(0,0)">Edit</button><button class="b b2" onclick="deact('${p.id}')">Remove</button></div></div>`).join("")||"<p class='opacity-70'>No products yet. Add your first one above.</p>"}</div>`}};
+/* ===== v2 features: language, theme, customers+udhaar, bill history, reports, settings ===== */
+let LANG="en";try{LANG=localStorage.lang||"en";document.documentElement.dataset.theme=localStorage.theme||""}catch(e){}
+const L={en:{dashboard:"Dashboard",billing:"Billing",products:"Products",customers:"Customers",bills:"Bills",reports:"Reports",settings:"Settings",subscription:"Subscription",admin:"Admin",logout:"Logout",newc:"+ New customer",due:"Due",ledger:"Ledger",recv:"Receive payment",remind:"Remind",find:"Search bill no. or name",all:"All",view:"View",sales:"Sales",nb:"Bills",avg:"Avg bill",profit:"Est. profit",daily:"Daily sales",split:"Payment split",top:"Top products",d7:"7 days",d30:"30 days",exp:"Export CSV",lang:"Language",theme:"Theme",sys:"System",light:"Light",dark:"Dark",shop:"Shop details",save:"Save",none:"Nothing here yet.",close:"Close",from:"From",to:"To"},
+hi:{dashboard:"डैशबोर्ड",billing:"बिलिंग",products:"प्रोडक्ट्स",customers:"ग्राहक",bills:"बिल",reports:"रिपोर्ट",settings:"सेटिंग्स",subscription:"सब्सक्रिप्शन",admin:"एडमिन",logout:"लॉग आउट",newc:"+ नया ग्राहक",due:"बाकी",ledger:"खाता",recv:"पेमेंट लें",remind:"याद दिलाएँ",find:"बिल नंबर या नाम खोजें",all:"सभी",view:"देखें",sales:"बिक्री",nb:"बिल",avg:"औसत बिल",profit:"अनुमानित मुनाफ़ा",daily:"रोज़ की बिक्री",split:"पेमेंट का तरीका",top:"टॉप प्रोडक्ट्स",d7:"7 दिन",d30:"30 दिन",exp:"CSV निकालें",lang:"भाषा",theme:"थीम",sys:"सिस्टम",light:"लाइट",dark:"डार्क",shop:"दुकान की जानकारी",save:"सेव करें",none:"अभी कुछ नहीं है।",close:"बंद करें",from:"से",to:"तक"}};
+const t=k=>(L[LANG]||L.en)[k]||L.en[k]||k;
+const F={q:"",st:"",pm:"",from:"",to:""};Object.assign(S,{days:7,led:null,H:[],R:null});
+const wa=(m,x)=>{m=String(m||"").replace(/\D/g,"");if(m.length===10)m="91"+m;open("https://wa.me/"+m+"?text="+encodeURIComponent(x),"_blank")};
+const dl=(n,rows)=>{const q=x=>{x=String(x??"");if(/^[=+\-@\t\r]/.test(x)&&isNaN(x))x="'"+x;return'"'+x.replace(/"/g,'""')+'"'},a=document.createElement("a");a.href=URL.createObjectURL(new Blob([rows.map(r=>r.map(q).join(",")).join("\n")],{type:"text/csv"}));a.download=n;a.click()};
+function setL(x){LANG=x;try{localStorage.lang=x}catch(e){}render()}
+function setT(x){try{localStorage.theme=x}catch(e){}document.documentElement.dataset.theme=x;render()}
+function shareBill(){const b=S.rc;let m=b.mobile||"";
+ if(!m){m=(prompt("Customer's WhatsApp number (10 digits). Leave empty to pick a contact inside WhatsApp:")||"").trim();if(m&&!/^\d{10}$/.test(m))return alert("Mobile must be exactly 10 digits.")}
+ const X=[`*${S.biz.name}*`,S.biz.address||null,S.biz.phone?"Ph: "+S.biz.phone:null,`Bill: ${b.bill_no} · ${fmt(b.created_at)}`,"",...b.items.map(i=>`${i.name} × ${i.qty} = ${rs(i.line_total)}`),"",`Subtotal: ${rs(b.subtotal)}`,+b.tax_total?`Tax: ${rs(b.tax_total)}`:null,+b.discount>0?`Discount: -${rs(b.discount)}`:null,`*Total: ${rs(b.total)}*`,`Payment: ${b.payment_method}${b.status==="due"?" (DUE - baaki)":""}`,b.status==="cancelled"?"*CANCELLED*":null,"",S.biz.receipt_footer||"Dhanyavad! Phir padharein 🙏"].filter(x=>x!==null);
+ wa(m,X.join("\n"))}
+async function load2(){const b=S.biz.id,V=S.view;
+ if(V==="customers")S.C=(await sb.from("customers").select("id,name,mobile,address,balance").eq("business_id",b).order("name")).data||[];
+ if(V==="bills"){let q=sb.from("bills").select("id,bill_no,total,status,customer_name,payment_method,created_at").eq("business_id",b).order("created_at",{ascending:false}).limit(300);
+  if(F.from)q=q.gte("created_at",new Date(F.from+"T00:00:00").toISOString());if(F.to){const d=new Date(F.to+"T00:00:00");d.setDate(d.getDate()+1);q=q.lt("created_at",d.toISOString())}
+  const r=await q;if(r.error)say(errm(r.error));S.H=r.data||[]}
+ if(V==="reports"){const d=new Date();d.setDate(d.getDate()-(S.days-1));d.setHours(0,0,0,0);
+  const r=await sb.from("bills").select("id,bill_no,total,status,payment_method,created_at").eq("business_id",b).gte("created_at",d.toISOString()).order("created_at").limit(1000);if(r.error)say(errm(r.error));
+  const ok=(r.data||[]).filter(x=>x.status!=="cancelled");let I=[];
+  for(let i=0;i<ok.length;i+=100)I=I.concat((await sb.from("bill_items").select("name,qty,unit_price,unit_cost,bill_id").in("bill_id",ok.slice(i,i+100).map(x=>x.id))).data||[]);
+  S.R={B:ok,I};if((r.data||[]).length>=1000)say("Showing the first 1000 bills of this period; totals may be partial.")}}
+async function newCust(){const name=(prompt("Customer name:")||"").trim();if(!name)return;const m=(prompt("Mobile (10 digits, optional):")||"").trim();if(m&&!/^\d{10}$/.test(m))return alert("Mobile must be exactly 10 digits.");
+ const{error}=await sb.from("customers").insert({business_id:S.biz.id,name,mobile:m||null});if(error)say(errm(error));await go("customers")}
+async function recv(id){const c=S.C.find(x=>x.id===id),a=+prompt("Amount received from "+c.name+" (₹). Due: "+rs(c.balance));if(!a||a<=0)return;
+ const{error}=await sb.rpc("receive_payment",{p_customer:id,p_amount:a,p_method:"cash",p_note:null});if(error)say(errm(error));else say("Payment recorded.",true);await go("customers")}
+function remind(id){const c=S.C.find(x=>x.id===id);wa(c.mobile,`Namaste ${c.name}, ${S.biz.name} me aapka ${rs(c.balance)} baaki hai. Kripya jaldi bhugtan karein. Dhanyavad!`)}
+async function openLed(id){const c=S.C.find(x=>x.id===id),[a,b]=await Promise.all([sb.from("bills").select("bill_no,total,created_at").eq("customer_id",id).eq("payment_method","credit").neq("status","cancelled"),sb.from("customer_payments").select("amount,method,created_at").eq("customer_id",id)]);
+ if(a.error||b.error){say(errm(a.error||b.error));return render()}
+ S.led={c,rows:[...(a.data||[]).map(x=>({d:x.created_at,l:"Udhaar "+x.bill_no,n:+x.total})),...(b.data||[]).map(x=>({d:x.created_at,l:"Payment ("+x.method+")",n:-x.amount}))].sort((p,q)=>new Date(q.d)-new Date(p.d))};render()}
+const ledger=()=>`<div class="fixed inset-0 z-20 grid place-items-center bg-black/50 p-4"><div class="c max-h-[80vh] w-full max-w-md overflow-auto"><h2 class="text-xl font-extrabold">${esc(S.led.c.name)} · ${t("ledger")}</h2><p class="k mb-2">${t("due")}: ${rs(S.led.c.balance)}</p>${S.led.rows.map(r=>`<p class="k flex justify-between border-b border-[var(--ln)] py-1 text-sm"><span>${fmt(r.d)} · ${esc(r.l)}</span><b class="${r.n<0?"text-green-600":"text-red-600"}">${r.n<0?"−":"+"}${rs(Math.abs(r.n))}</b></p>`).join("")||`<p class="opacity-70">${t("none")}</p>`}<button class="b mt-3 w-full" onclick="S.led=null;render()">${t("close")}</button></div></div>`;
+const applyF=()=>{F.from=v("ff");F.to=v("ft");go("bills")};
+const hrows=()=>{const q=F.q.toLowerCase(),H=S.H.filter(b=>(!q||(b.bill_no+" "+(b.customer_name||"")).toLowerCase().includes(q))&&(!F.st||b.status===F.st)&&(!F.pm||b.payment_method===F.pm));
+ return H.map(b=>`<div class="c flex flex-wrap items-center justify-between gap-2 text-sm"><span class="${b.status==="cancelled"?"line-through opacity-60":""}">${esc(b.bill_no)} · ${esc(b.customer_name||"Walk-in")} · ${esc(b.payment_method)} · ${fmt(b.created_at)}</span><span class="flex items-center gap-1"><b class="k">${rs(b.total)}</b><button class="b b2 !px-2 !py-0.5" onclick="showBill('${b.id}')">${t("view")}</button>${b.status!=="cancelled"&&S.role!=="cashier"?`<button class="b b2 !px-2 !py-0.5" onclick="cancelB('${b.id}')">✕</button>`:""}</span></div>`).join("")||`<p class="opacity-70">${t("none")}</p>`};
+const sel=(k,o)=>`<select class="in" onchange="F.${k}=this.value;$('#hl').innerHTML=hrows()">${o.map(x=>`<option value="${x[0]}" ${F[k]===x[0]?"selected":""}>${x[1]}</option>`).join("")}</select>`;
+function expR(){dl("sales-report.csv",[["bill_no","date","payment","total"],...S.R.B.map(b=>[b.bill_no,b.created_at,b.payment_method,b.total])])}
+async function saveShop(){const r={p_name:v("sn"),p_address:v("sa")||null,p_phone:v("sp")||null,p_gstin:v("sg")||null,p_footer:v("sf")||null};if(r.p_name.length<2)return alert("Shop name required.");
+ const{error}=await sb.rpc("update_business",{p_business:S.biz.id,...r});if(error)say(errm(error));else{Object.assign(S.biz,{name:r.p_name,address:r.p_address,phone:r.p_phone,gstin:r.p_gstin,receipt_footer:r.p_footer});say("Saved.",true)}render()}
+Object.assign(V,{
+customers(){return `<div class="mb-3 flex items-center justify-between"><h2 class="text-xl font-extrabold">${t("customers")}</h2><button class="b" onclick="newCust()">${t("newc")}</button></div><p class="mb-3 text-sm opacity-80">${t("due")}: <b class="k">${rs(sum(S.C,c=>+c.balance))}</b></p><div class="space-y-2">${S.C.map(c=>`<div class="c flex flex-wrap items-center justify-between gap-2"><div><p class="font-bold">${esc(c.name)}</p><p class="k text-sm opacity-70">${esc(c.mobile||"—")}</p></div><div class="flex flex-wrap items-center gap-1"><b class="k ${+c.balance>0?"text-red-600":""}">${t("due")}: ${rs(c.balance)}</b><button class="b b2 !px-2" onclick="openLed('${c.id}')">${t("ledger")}</button>${+c.balance>0?`<button class="b !px-2" onclick="recv('${c.id}')">${t("recv")}</button>`:""}${+c.balance>0&&c.mobile?`<button class="b b2 !px-2" onclick="remind('${c.id}')">${t("remind")}</button>`:""}</div></div>`).join("")||`<p class="opacity-70">${t("none")}</p>`}</div>`},
+bills(){return `<div class="c grid gap-2 sm:grid-cols-3 lg:grid-cols-5"><input class="in" placeholder="${t("find")}" value="${esc(F.q)}" oninput="F.q=this.value;$('#hl').innerHTML=hrows()">${sel("st",[["",t("all")],["due","Due"],["cancelled","Cancelled"]])}${sel("pm",[["",t("all")],["cash","Cash"],["upi","UPI"],["credit","Credit"]])}<input id="ff" type="date" class="in" title="${t("from")}" value="${F.from}" onchange="applyF()"><input id="ft" type="date" class="in" title="${t("to")}" value="${F.to}" onchange="applyF()"></div><div id="hl" class="mt-3 space-y-2">${hrows()}</div>`},
+reports(){const R=S.R||{B:[],I:[]},ok=R.B,k=x=>new Date(x).toLocaleDateString("en-CA"),by={},pm={},tp={};
+ ok.forEach(b=>{by[k(b.created_at)]=(by[k(b.created_at)]||0)+ +b.total;pm[b.payment_method]=(pm[b.payment_method]||0)+ +b.total});
+ R.I.forEach(i=>{const o=tp[i.name]||(tp[i.name]={q:0,r:0});o.q+=+i.qty;o.r+=i.qty*i.unit_price});
+ const D=[...Array(S.days)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-(S.days-1-i));return[k(d),d.getDate()]}),mx=Math.max(1,...D.map(d=>by[d[0]]||0)),tot=sum(ok,b=>+b.total),
+ K=(l,x)=>`<div class="c"><p class="text-sm opacity-70">${l}</p><p class="k text-2xl font-extrabold">${x}</p></div>`,row=(a,b)=>`<p class="flex justify-between border-b border-[var(--ln)] py-1"><span>${a}</span><b class="k">${b}</b></p>`;
+ return `<div class="mb-3 flex flex-wrap gap-2">${[7,30].map(n=>`<button class="b ${S.days===n?"":"b2"}" onclick="S.days=${n};go('reports')">${t("d"+n)}</button>`).join("")}<button class="b b2" onclick="expR()">${t("exp")}</button></div>
+ <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">${K(t("sales"),rs(tot))}${K(t("nb"),ok.length)}${K(t("avg"),rs(ok.length?tot/ok.length:0))}${K(t("profit"),rs(sum(R.I,i=>(i.unit_price-i.unit_cost)*i.qty)))}</div>
+ <div class="c mt-4"><h2 class="font-extrabold">${t("daily")}</h2><div class="mt-2 flex h-36 items-end gap-1">${D.map(d=>`<div class="flex h-full flex-1 flex-col justify-end text-center" title="${d[0]}: ${rs(by[d[0]]||0)}"><div class="bar" style="height:${(by[d[0]]||0)/mx*90}%"></div><span class="text-[10px] opacity-70">${d[1]}</span></div>`).join("")}</div></div>
+ <div class="mt-4 grid gap-3 lg:grid-cols-2"><div class="c"><h2 class="font-extrabold">${t("split")}</h2>${Object.entries(pm).map(([n,x])=>row(esc(n.toUpperCase()),rs(x))).join("")}</div><div class="c"><h2 class="font-extrabold">${t("top")}</h2>${Object.entries(tp).sort((a,b)=>b[1].r-a[1].r).slice(0,8).map(([n,o])=>row(esc(n)+" × "+o.q,rs(o.r))).join("")}</div></div>`},
+settings(){const b=S.biz,I=(id,l,x)=>`<label class="text-xs opacity-80">${l}<input id="${id}" class="in" value="${esc(x)}"></label>`,P=(k,l,on)=>`<button class="b ${on?"":"b2"}" onclick="${k}">${l}</button>`,th=document.documentElement.dataset.theme||"";
+ return `<div class="c space-y-2"><h2 class="font-extrabold">${t("lang")}</h2><div class="flex gap-2">${P("setL('en')","English",LANG==="en")}${P("setL('hi')","हिन्दी",LANG==="hi")}</div><h2 class="pt-2 font-extrabold">${t("theme")}</h2><div class="flex gap-2">${P("setT('')",t("sys"),!th)}${P("setT('light')",t("light"),th==="light")}${P("setT('dark')",t("dark"),th==="dark")}</div></div>
+ <div class="c mt-3 grid gap-2 sm:grid-cols-2"><h2 class="font-extrabold sm:col-span-2">${t("shop")}</h2>${I("sn","Name",b.name)}${I("sa","Address",b.address)}${I("sp","Phone",b.phone)}${I("sg","GSTIN",b.gstin)}${I("sf","Receipt footer",b.receipt_footer)}<div class="flex items-end"><button class="b" onclick="saveShop()">${t("save")}</button></div></div>`}
+});
+/* ===== subscription & UPI payments ===== */
+const UPI="7697669949@upi",dd=d=>new Date(d).toLocaleDateString("en-IN",{dateStyle:"medium"});
+Object.assign(S,{pend:0,PR:[],AO:[],AP:[],isAdmin:false,busy:false,utr:""});
+const subOf=(b,pend)=>{const n=Date.now(),ts=new Date(b.trial_started_at||new Date(b.trial_ends_at)-7*864e5),te=new Date(ts.getTime()+7*864e5),pu=b.paid_until?new Date(b.paid_until):null,act=!!pu&&pu>n,tr=!act&&te>n;
+ return{ts,te,pu,act,tr,locked:!act&&!tr,st:act?"Active":pend?"Payment Pending":tr?"Trial Active":"Expired",days:Math.max(0,Math.ceil(((act?pu:te)-n)/864e5))}};
+const sub=()=>subOf(S.biz,S.pend),locked=()=>!!S.biz&&sub().locked;
+const BG={"Active":"bg-green-600","Trial Active":"bg-blue-600","Payment Pending":"bg-amber-600","Expired":"bg-red-600",verified:"bg-green-600",pending:"bg-amber-600",rejected:"bg-red-600"};
+const badge=s=>`<span class="rounded-full px-3 py-0.5 text-xs font-bold text-white ${BG[s]||""}">${esc(s)}</span>`;
+const bn=(m,c)=>`<p class="mb-3 rounded-lg p-3 text-sm font-semibold ${c}">${m}</p>`,lk=l=>`<button class="font-bold underline" onclick="go('subscription')">${l}</button>`;
+const banner=()=>{const s=sub();
+ if(s.act)return s.days<=5?bn(`Your subscription ends in ${s.days} day(s) (${dd(s.pu)}). ${lk("Renew")}`,"bg-amber-500/20"):"";
+ if(S.pend)return bn("Payment pending verification. Access returns only after the admin verifies it.","bg-amber-500/20");
+ if(s.tr)return bn(`Your free trial expires in ${s.days} day(s) (${dd(s.te)}). ${lk("Subscribe ₹99/month")}`,s.days<=3?"bg-amber-500/20":"bg-green-500/20");
+ return bn(`Your trial has ended and shop features are locked. Your data is safe. ${lk("Renew ₹99/month")}`,"bg-red-500/20")};
+async function loadPend(){const b=S.biz.id,[a,c]=await Promise.all([sb.from("businesses").select("*").eq("id",b).single(),sb.from("payment_requests").select("id",{count:"exact",head:true}).eq("business_id",b).eq("status","pending")]);if(a.data)S.biz=a.data;S.pend=c.count||0}
+const _l2=load2;load2=async()=>{await _l2();
+ if(S.view==="subscription"){await loadPend();const r=await sb.from("payment_requests").select("*").eq("business_id",S.biz.id).order("submitted_at",{ascending:false});if(r.error)say(errm(r.error));S.PR=r.data||[]}
+ if(S.view==="admin"){const[a,p]=await Promise.all([sb.rpc("admin_overview"),sb.from("payment_requests").select("*").order("submitted_at",{ascending:false}).limit(200)]);if(a.error||p.error)say(errm(a.error||p.error));S.AO=a.data||[];S.AP=p.data||[]}};
+async function copyUpi(el){try{await navigator.clipboard.writeText(UPI);el.textContent="Copied ✓"}catch(e){prompt("Copy UPI ID:",UPI)}setTimeout(()=>{el.textContent="Copy UPI ID"},2000)}
+async function submitUtr(){S.utr=v("ut");if(!/^\d{12}$/.test(S.utr))return say("Enter the 12-digit UTR / UPI reference number shown in your payment app."),render();
+ S.busy=true;render();const{error}=await sb.rpc("submit_payment",{p_business:S.biz.id,p_utr:S.utr});S.busy=false;
+ if(error)say(errm(error));else{S.utr="";say("Payment submitted. It is activated only after the admin verifies it in the bank record.",true)}await go("subscription")}
+async function reviewP(id,ok){const r=S.AP.find(x=>x.id===id);let n=null;
+ if(ok){if(!confirm("Verify ONLY if ₹"+r.amount+" with UTR "+r.utr+" is visible in YOUR bank/UPI statement. Activate 1 month?"))return;n=prompt("Note (optional):")||null}
+ else{n=(prompt("Reason for rejecting (required):")||"").trim();if(!n)return}
+ const{error}=await sb.rpc("review_payment",{p_id:id,p_approve:ok,p_note:n});if(error)say(errm(error));else say(ok?"Verified. Subscription activated for 1 month.":"Payment rejected.",true);await go("admin")}
+Object.assign(V,{
+subscription(){const s=sub(),b=S.biz,upi=`upi://pay?pa=${UPI}&pn=${encodeURIComponent("Digital Store")}&am=99&cu=INR&tn=${encodeURIComponent("Subscription")}`;
+ let qr="";try{const q=qrcode(0,"M");q.addData(upi);q.make();qr=q.createSvgTag(5)}catch(e){}
+ return `<div class="grid gap-4 lg:grid-cols-2"><div class="c space-y-2"><div class="flex flex-wrap items-center gap-2"><h2 class="text-xl font-extrabold">Digital Store Pro</h2>${badge(s.st)}<span class="rounded-full bg-[var(--ac)] px-3 py-0.5 text-xs font-bold text-white">7-day free trial</span></div>
+ <p class="k text-4xl font-extrabold">₹99<span class="text-base font-normal opacity-70"> / month</span></p>
+ <p class="text-sm">Free trial: <b>${dd(s.ts)}</b> → <b>${dd(s.te)}</b>${s.tr?` · ${s.days} day(s) left`:""}</p>
+ <p class="text-sm">${s.act?`Next renewal: <b>${dd(s.pu)}</b> · ${s.days} day(s) left`:"No active paid plan."}</p>
+ ${s.locked?`<p class="rounded-lg bg-red-500/20 p-2 text-sm font-semibold">${S.pend?"Your payment is waiting for verification.":"Your trial has expired."} Shop features are locked until a payment is verified. Your products, bills and customers are safe and untouched.</p>`:""}
+ <button class="b" onclick="$('#pay').scrollIntoView({behavior:'smooth'})">${s.act?"Renew subscription":"Subscribe / Renew"}</button></div>
+ <div id="pay" class="c space-y-3"><h2 class="font-extrabold">Pay ₹99 by UPI</h2><div class="flex flex-wrap items-center gap-2"><code class="k rounded bg-[var(--ln)] px-2 py-1">${UPI}</code><button class="b b2 !py-1" onclick="copyUpi(this)">Copy UPI ID</button><a class="b !py-1" href="${upi}">Open UPI app</a></div>
+ <p class="text-sm">Amount payable: <b class="k">₹99</b></p>${qr?`<div class="mx-auto w-44 rounded-lg bg-white p-2">${qr}</div>`:`<p class="text-xs opacity-70">QR unavailable. Use the UPI ID above.</p>`}
+ <ol class="list-decimal space-y-1 pl-5 text-sm"><li>Pay exactly ₹99 to the UPI ID or scan the QR.</li><li>Copy the 12-digit UTR / UPI Ref No. from your payment app.</li><li>Enter it below and submit.</li><li>The admin checks it against the bank record. Access starts only after verification, not automatically.</li></ol>
+ <div class="flex gap-2"><input id="ut" class="in k" inputmode="numeric" maxlength="12" placeholder="12-digit UTR" value="${esc(S.utr)}"><button class="b" ${S.busy||S.pend?"disabled":""} onclick="submitUtr()">${S.busy?"Submitting…":"Submit"}</button></div>${S.pend?'<p class="text-xs font-semibold">A payment is already pending verification.</p>':""}</div></div>
+ <div class="c mt-4"><h2 class="font-extrabold">Subscription history</h2>${S.PR.map(r=>`<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ln)] py-2 text-sm"><span>${dd(r.submitted_at)} · UTR <span class="k">${esc(r.utr)}</span> · ${rs(r.amount)}${r.period_end?` · ${dd(r.period_start)}–${dd(r.period_end)}`:""}${r.status==="rejected"?` · ${esc(r.review_note||"")}`:""}</span>${badge(r.status)}</div>`).join("")||`<p class="opacity-70">${t("none")}</p>`}</div>`},
+admin(){if(!S.isAdmin)return"";const A=S.AO.map(b=>({...b,s:subOf(b,b.pending>0)})),c=x=>A.filter(a=>a.s.st===x).length,nm=id=>esc((S.AO.find(b=>b.id===id)||{}).name||"?"),pen=S.AP.filter(x=>x.status==="pending"),
+ K=(l,x)=>`<div class="c"><p class="text-sm opacity-70">${l}</p><p class="k text-2xl font-extrabold">${x}</p></div>`;
+ return `<div class="grid grid-cols-2 gap-3 lg:grid-cols-5">${K("Shopkeepers",A.length)}${K("On trial",c("Trial Active"))}${K("Paid active",c("Active"))}${K("Expired",c("Expired"))}${K("Pending",pen.length)}</div>
+ <div class="c mt-4"><h2 class="font-extrabold">Pending payment requests</h2>${pen.map(r=>`<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ln)] py-2 text-sm"><span>${nm(r.business_id)} · UTR <b class="k">${esc(r.utr)}</b> · ${rs(r.amount)} · ${fmt(r.submitted_at)}</span><span class="flex gap-1"><button class="b !py-1" onclick="reviewP('${r.id}',true)">Verify</button><button class="b b2 !py-1" onclick="reviewP('${r.id}',false)">Reject</button></span></div>`).join("")||`<p class="opacity-70">${t("none")}</p>`}</div>
+ <div class="c mt-4 overflow-x-auto"><h2 class="font-extrabold">All shopkeepers</h2><table class="w-full text-left text-sm"><tr class="opacity-70"><th>Shop</th><th>Owner</th><th>Status</th><th>Trial</th><th>Paid until</th></tr>${A.map(a=>`<tr class="border-t border-[var(--ln)]"><td class="py-1">${esc(a.name)}</td><td>${esc(a.email||"")}</td><td>${badge(a.s.st)}</td><td>${dd(a.s.ts)}–${dd(a.s.te)}</td><td>${a.paid_until?dd(a.paid_until):"—"}</td></tr>`).join("")}</table></div>
+ <div class="c mt-4"><h2 class="font-extrabold">Verification history</h2>${S.AP.filter(x=>x.status!=="pending").map(r=>`<p class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ln)] py-1 text-sm"><span>${nm(r.business_id)} · UTR <span class="k">${esc(r.utr)}</span> · ${rs(r.amount)} · ${r.reviewed_at?fmt(r.reviewed_at):""}${r.review_note?" · "+esc(r.review_note):""}</span>${badge(r.status)}</p>`).join("")||`<p class="opacity-70">${t("none")}</p>`}</div>`}
+});
+/* ===== audit fixes: password reset + session handling ===== */
+async function resetPw(){const e=v("em");if(!e)return say("Type your email above first."),render();const{error}=await sb.auth.resetPasswordForEmail(e,{redirectTo:location.href.split("#")[0]});S.em=e;say(error?error.message:"If this email is registered, a reset link has been sent.",!error);render()}
+async function setNewPw(){const p=$("#np").value;if(p.length<8)return say("Use 8 or more characters."),render();const{error}=await sb.auth.updateUser({password:p});if(error)return say(error.message),render();S.rec=false;say("Password updated.",true);await go("dashboard")}
+V.newpw=()=>`<div class="mx-auto mt-10 max-w-sm space-y-3"><h2 class="text-2xl font-extrabold">Set a new password</h2><input id="np" type="password" class="in" placeholder="New password (8+ characters)" autocomplete="new-password"><button class="b w-full" onclick="setNewPw()">Save password</button></div>`;
+if(sb)sb.auth.onAuthStateChange(ev=>{if(ev==="PASSWORD_RECOVERY"){S.rec=true;S.view="newpw";render()}else if(ev==="SIGNED_OUT"&&S.user){Object.assign(S,{user:null,biz:null,view:"auth",cart:[]});render()}});
+/* ===== barcode scanning (camera, USB scanner, manual) ===== */
+const nz=x=>String(x??"").trim().replace(/^0+/,""),byCode=c=>S.P.find(p=>p.barcode&&nz(p.barcode)===nz(c));
+let SC=null,lastC="",lastT=0,lastId=null;
+const beep=()=>{try{navigator.vibrate&&navigator.vibrate(60);const a=new(window.AudioContext||window.webkitAudioContext)(),o=a.createOscillator();o.connect(a.destination);o.frequency.value=880;o.start();setTimeout(()=>{o.stop();a.close()},90)}catch(e){}};
+const scMsg=(m,bad)=>{const e=$("#scanmsg");if(e){e.textContent=m;e.className="min-h-[2.5rem] text-sm font-semibold "+(bad?"text-red-600":"")}};
+const info=p=>{const c=S.cart.find(x=>x.id===p.id);return `✓ ${p.name} · ${rs(p.selling_price)} · stock ${p.stock} ${p.unit} · in bill: ${c?c.q:0}${c&&c.q>+p.stock?" ⚠ above stock":""}`};
+function setQ(id,x){const l=S.cart.find(y=>y.id===id),q=+x;if(!(q>0))S.cart=S.cart.filter(y=>y!==l);else l.q=Math.round(q*1000)/1000;const p=S.P.find(y=>y.id===id);if(p&&q>+p.stock)say("Only "+p.stock+" "+p.unit+" of "+p.name+" in stock.");render()}
+function sk(e){if(e.key!=="Enter")return;const c=v("sq");if(!c)return;const p=byCode(c);if(p)return addP(p.id);
+ const q=c.toLowerCase(),m=S.P.filter(x=>(x.name+(x.barcode||"")).toLowerCase().includes(q));if(m.length===1)return addP(m[0].id);
+ if(!m.length){say('No product found for "'+c+'". Check the code or add it in Products.');render()}}
+async function scanOpen(mode,field){if($("#scanwrap"))return;
+ document.body.insertAdjacentHTML("beforeend",`<div id="scanwrap" class="fixed inset-0 z-30 grid place-items-center overflow-auto bg-black/70 p-3"><div class="c w-full max-w-md space-y-2"><div class="flex items-center justify-between"><b>📷 Scan barcode</b><button class="b b2 !py-1" onclick="scanClose()">Done</button></div><div id="scanbox" class="overflow-hidden rounded-lg bg-black"></div><p id="scanmsg" class="min-h-[2.5rem] text-sm font-semibold"></p><div id="scx" class="flex flex-wrap gap-2"></div><div class="flex gap-2"><input id="scm" class="in k" placeholder="Or type the barcode" autocomplete="off" onkeydown="if(event.key==='Enter')manualCode()"><button class="b" onclick="manualCode()">Go</button></div></div></div>`);
+ S.scan={mode,field};scMsg("Starting camera…");
+ if(!window.Html5Qrcode)return scMsg("Scanner could not load (check internet). Type the barcode below.",1);
+ try{const F=Html5QrcodeSupportedFormats,f=["EAN_13","EAN_8","UPC_A","UPC_E","CODE_128","CODE_39","CODE_93","ITF","CODABAR","QR_CODE"].map(k=>F[k]).filter(x=>x!==undefined);
+  SC=new Html5Qrcode("scanbox",{formatsToSupport:f,experimentalFeatures:{useBarCodeDetector:true},verbose:false});
+  await SC.start({facingMode:"environment"},{fps:10,qrbox:{width:280,height:140}},onCode,()=>{});scMsg("Point the camera at a barcode.")}
+ catch(e){scMsg(/denied|permission/i.test(String(e))?"Camera permission denied. Allow camera access, or type the barcode below.":"Camera not available (needs HTTPS and a camera). Type the barcode below.",1)}}
+async function scanClose(){try{if(SC){await SC.stop();SC.clear()}}catch(e){}SC=null;S.scan=null;$("#scanwrap")?.remove()}
+function onCode(c){c=String(c).trim();if(!c||(c===lastC&&Date.now()-lastT<2000))return;lastC=c;lastT=Date.now();handleCode(c)}
+function manualCode(){const c=($("#scm").value||"").trim();if(c){lastC="";handleCode(c);$("#scm").value=""}}
+function scQ(d){if(lastId){addP(lastId,d);const p=S.P.find(x=>x.id===lastId);if(p)scMsg(info(p))}}
+function handleCode(c){const sc=S.scan||{},p=byCode(c),x=$("#scx");if(x)x.innerHTML="";
+ if(sc.mode==="fill"){if(p&&p.id!==S.editId)return scMsg('⚠ Barcode '+c+' already belongs to "'+p.name+'". Scan a different one.',1);beep();const el=$("#"+sc.field);if(el)el.value=c;return scanClose()}
+ if(!p){if(x)x.innerHTML=`<button class="b" onclick="S.nb='${esc(c)}';scanClose();go('products')">+ Add as new product</button>`;return scMsg("✗ Barcode "+c+" not found in your products.",1)}
+ lastId=p.id;addP(p.id);beep();scMsg(info(p));if(x)x.innerHTML=`<button class="b b2" onclick="scQ(-1)">− 1</button><button class="b b2" onclick="scQ(1)">+ 1</button>`}
+function scanFor(id){scanOpen("fill",id)}
+let kb="",kt=0;addEventListener("keydown",e=>{if(S.view!=="billing"||S.rc||S.led||$("#scanwrap")||e.ctrlKey||e.metaKey||e.altKey||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+ const n=Date.now();if(n-kt>80)kb="";kt=n;if(e.key==="Enter"){if(kb.length>=4){const p=byCode(kb);if(p)addP(p.id);else{say("No product with barcode "+kb+".");render()}}kb=""}else if(e.key.length===1)kb+=e.key});
+/* ===== udhaar management v2: search, aging, settle, reverse, statements ===== */
+Object.assign(S,{CB:[],CP:[],cq:"",pf:null,cf:null,st:null});
+const AG=[[7,"0-7 days"],[30,"8-30 days"],[60,"31-60 days"],[1e9,"60+ days"]],age=d=>Math.floor((Date.now()-new Date(d))/864e5),bk=d=>AG.findIndex(a=>age(d)<=a[0]);
+const openBills=(B,P)=>{let paid=sum(P,p=>p.kind==="reversal"?-p.amount:+p.amount);return B.map(b=>{const a=Math.min(+b.total,Math.max(0,paid));paid-=a;return{...b,open:r2(+b.total-a)}}).filter(b=>b.open>0.004)};
+const cdata=id=>({os:openBills(S.CB.filter(b=>b.customer_id===id),S.CP.filter(p=>p.customer_id===id))});
+const ents=(B,P)=>{let bal=0;return[...B.map(b=>({d:b.created_at,l:"Udhaar · "+b.bill_no,deb:+b.total,cr:0})),...P.map(p=>({d:p.created_at,id:p.id,k:p.kind||"payment",l:(p.kind==="reversal"?"Payment reversed":p.kind==="settlement"?"Marked settled":"Payment")+" ("+p.method+")"+(p.note?" · "+p.note:""),deb:p.kind==="reversal"?+p.amount:0,cr:p.kind==="reversal"?0:+p.amount,rv:P.some(r=>r.reverses===p.id)}))].sort((a,b)=>new Date(a.d)-new Date(b.d)).map(e=>({...e,bal:bal=r2(bal+e.deb-e.cr)}))};
+const _l3=load2;load2=async()=>{await _l3();if(S.view==="customers"){const b=S.biz.id,[x,y]=await Promise.all([sb.from("bills").select("id,bill_no,total,created_at,customer_id").eq("business_id",b).eq("payment_method","credit").neq("status","cancelled").order("created_at").range(0,999),sb.from("customer_payments").select("*").eq("business_id",b).order("created_at").range(0,999)]);
+ if(x.error||y.error)say(errm(x.error||y.error));S.CB=x.data||[];S.CP=y.data||[];if(S.CB.length>=1000||S.CP.length>=1000)say("Date-wise balances use the first 1000 entries only.")}};
+const crow=c=>{const o=cdata(c.id).os[0],d=+c.balance>0;return `<div class="c flex flex-wrap items-center justify-between gap-2"><div><p class="font-bold">${esc(c.name)}</p><p class="k text-sm opacity-70">${esc(c.mobile||"—")}${c.address?" · "+esc(c.address):""}</p>${d&&o?`<p class="text-xs opacity-80">Oldest due: ${dd(o.created_at)} (${age(o.created_at)} days)</p>`:""}</div><div class="flex flex-wrap items-center gap-1"><b class="k ${d?"text-red-600":"text-green-600"}">${d?t("due")+": "+rs(c.balance):"Settled ✓"}</b><button class="b b2 !px-2" onclick="ledOpen('${c.id}')">${t("ledger")}</button>${d?`<button class="b !px-2" onclick="payOpen('${c.id}')">${t("recv")}</button>`:""}${d&&c.mobile?`<button class="b b2 !px-2" onclick="remind('${c.id}')">${t("remind")}</button>`:""}<button class="b b2 !px-2" aria-label="Edit" onclick="custOpen('${c.id}')">✎</button></div></div>`};
+const clist=()=>{const q=S.cq.toLowerCase();return S.C.filter(c=>!q||(c.name+" "+(c.mobile||"")).toLowerCase().includes(q)).map(crow).join("")||`<p class="opacity-70">${t("none")}</p>`};
+V.customers=()=>{const bt=[0,0,0,0];S.C.forEach(c=>cdata(c.id).os.forEach(b=>bt[bk(b.created_at)]+=b.open));
+ return `<div class="mb-3 flex items-center justify-between gap-2"><h2 class="text-xl font-extrabold">${t("customers")}</h2><button class="b" onclick="custOpen()">${t("newc")}</button></div><div class="grid grid-cols-2 gap-3 lg:grid-cols-5"><div class="c"><p class="text-sm opacity-70">Total ${t("due")}</p><p class="k text-xl font-extrabold">${rs(sum(S.C,c=>+c.balance))}</p></div>${AG.map((a,i)=>`<div class="c"><p class="text-sm opacity-70">${a[1]}</p><p class="k text-xl font-extrabold">${rs(bt[i])}</p></div>`).join("")}</div><input class="in mt-3" placeholder="Search customer name or mobile" value="${esc(S.cq)}" oninput="S.cq=this.value;$('#cl').innerHTML=clist()"><div id="cl" class="mt-3 space-y-2">${clist()}</div>`};
+const mdl=x=>`<div class="fixed inset-0 z-20 grid place-items-center overflow-auto bg-black/50 p-3"><div class="c max-h-[90vh] w-full max-w-sm space-y-2 overflow-auto">${x}</div></div>`;
+function custOpen(id){S.cf={id};render()}
+const custForm=()=>{const c=S.cf.id?S.C.find(x=>x.id===S.cf.id):{};return mdl(`<h2 class="text-lg font-extrabold">${S.cf.id?"Edit customer":"New customer"}</h2><label class="text-xs">Name<input id="cn" class="in" value="${esc(c.name)}"></label><label class="text-xs">Mobile (10 digits, optional)<input id="cm" inputmode="numeric" maxlength="10" class="in" value="${esc(c.mobile)}"></label><label class="text-xs">Address (optional)<input id="ca" class="in" value="${esc(c.address)}"></label><div class="flex gap-2"><button class="b flex-1" onclick="custDo(this)">Save</button><button class="b b2" onclick="S.cf=null;render()">Cancel</button></div>`)};
+async function custDo(btn){const n=v("cn"),m=v("cm"),a=v("ca");if(n.length<2)return alert("Enter the customer's name.");if(m&&!/^\d{10}$/.test(m))return alert("Mobile must be exactly 10 digits.");btn.disabled=true;
+ const{error}=S.cf.id?await sb.rpc("update_customer",{p_customer:S.cf.id,p_name:n,p_mobile:m||null,p_address:a||null}):await sb.from("customers").insert({business_id:S.biz.id,name:n,mobile:m||null,address:a||null});
+ if(error){btn.disabled=false;return alert(errm(error))}S.cf=null;say("Customer saved.",true);await go("customers")}
+function payOpen(id){S.pf={id};render()}
+const payForm=()=>{const c=S.C.find(x=>x.id===S.pf.id);return mdl(`<h2 class="text-lg font-extrabold">${esc(c.name)}</h2><p class="k text-sm">${t("due")}: ${rs(c.balance)}</p><label class="text-xs">Amount received ₹<input id="pa" type="number" min="0.01" step="any" class="in" value="${c.balance}"></label><label class="text-xs">Method<select id="pm2" class="in"><option value="cash">Cash</option><option value="upi">UPI</option></select></label><label class="text-xs">Note (optional)<input id="pn2" class="in"></label><div class="flex gap-2"><button class="b flex-1" onclick="payDo(this)">Save payment</button><button class="b b2" onclick="S.pf=null;render()">Cancel</button></div>${S.role!=="cashier"?`<button class="b b2 w-full" onclick="settleDo()">Mark fully settled…</button>`:""}`)};
+async function payDo(btn){const c=S.C.find(x=>x.id===S.pf.id),a=+v("pa");if(!(a>0)||a>+c.balance+0.001)return alert("Enter an amount above 0 and not more than the due balance.");btn.disabled=true;
+ const{error}=await sb.rpc("receive_payment",{p_customer:c.id,p_amount:a,p_method:v("pm2"),p_note:v("pn2")||null});if(error){btn.disabled=false;return alert(errm(error))}S.pf=null;say("Payment of "+rs(a)+" recorded. Remaining: "+rs(c.balance-a),true);await go("customers")}
+async function settleDo(){const c=S.C.find(x=>x.id===S.pf.id),n=(prompt("Reason for marking this balance as settled (required, kept permanently in the ledger):")||"").trim();if(!n)return;
+ if(!confirm("This clears the remaining "+rs(c.balance)+" for "+c.name+" and is recorded in the ledger. Continue?"))return;
+ const{error}=await sb.rpc("settle_customer",{p_customer:c.id,p_note:n});if(error)return alert(errm(error));S.pf=null;say("Balance marked as settled.",true);await go("customers")}
+async function ledOpen(id){const c=S.C.find(x=>x.id===id),[a,b]=await Promise.all([sb.from("bills").select("bill_no,total,created_at").eq("customer_id",id).eq("payment_method","credit").neq("status","cancelled"),sb.from("customer_payments").select("*").eq("customer_id",id)]);
+ if(a.error||b.error){say(errm(a.error||b.error));return render()}S.led={c,B:a.data||[],P:b.data||[]};render()}
+async function revDo(pid){const cid=S.led.c.id,r=(prompt("Reason for reversing this payment (required). The original entry stays in the history:")||"").trim();if(!r)return;
+ const{error}=await sb.rpc("reverse_payment",{p_payment:pid,p_reason:r});if(error){say(errm(error));return render()}say("Payment reversed. A reversal entry was added.",true);S.led=null;await go("customers");await ledOpen(cid)}
+const ledger2=()=>{const{c,B,P}=S.led,E=ents(B,P),os=openBills(B,P);return mdl(`<h2 class="text-xl font-extrabold">${esc(c.name)} · ${t("ledger")}</h2><p class="k">${t("due")}: ${rs(c.balance)}</p>${os.length?`<h3 class="font-bold">Date-wise outstanding</h3>${os.map(b=>`<p class="k flex justify-between border-b border-[var(--ln)] py-1 text-sm"><span>${dd(b.created_at)} · ${esc(b.bill_no)} · ${age(b.created_at)}d</span><b>${rs(b.open)}</b></p>`).join("")}`:""}<h3 class="font-bold">History</h3>${E.slice().reverse().map(e=>`<div class="border-b border-[var(--ln)] py-1 text-sm"><p class="k flex justify-between gap-2"><span class="${e.rv?"line-through opacity-60":""}">${fmt(e.d)} · ${esc(e.l)}</span><b class="${e.cr?"text-green-600":"text-red-600"}">${e.cr?"−"+rs(e.cr):"+"+rs(e.deb)}</b></p><p class="k flex justify-between text-xs opacity-70"><span>Balance ${rs(e.bal)}${e.rv?" · reversed":""}</span>${e.id&&e.k!=="reversal"&&!e.rv&&S.role!=="cashier"?`<button class="underline" onclick="revDo('${e.id}')">Reverse</button>`:""}</p></div>`).join("")||`<p class="opacity-70">${t("none")}</p>`}<div class="flex gap-2 pt-2"><button class="b flex-1" onclick="S.st=S.led;S.led=null;render()">Print statement</button><button class="b b2 flex-1" onclick="S.led=null;render()">${t("close")}</button></div>`)};
+const stmt=()=>{const{c,B,P}=S.st,E=ents(B,P),os=openBills(B,P),b=S.biz,gap=E.length&&Math.abs(E[E.length-1].bal-c.balance)>0.5;
+ return `<div class="fixed inset-0 z-20 overflow-auto bg-black/50 p-3"><div id="rc" class="c mx-auto w-full max-w-2xl text-sm"><p class="text-center text-xl font-extrabold">${esc(b.name)}</p>${[b.address,b.phone,b.gstin&&"GSTIN "+b.gstin].filter(Boolean).map(x=>`<p class="text-center text-xs">${esc(x)}</p>`).join("")}<h2 class="mt-2 text-center font-bold">Udhaar Statement</h2><p>Customer: <b>${esc(c.name)}</b> ${esc(c.mobile||"")}</p><p>Statement date: ${dd(Date.now())}</p>
+<div class="overflow-x-auto"><table class="k mt-2 w-full text-left"><tr class="border-b"><th>Date</th><th>Details</th><th class="text-right">Udhaar</th><th class="text-right">Paid</th><th class="text-right">Balance</th></tr>${E.map(e=>`<tr class="border-t border-[var(--ln)]"><td class="pr-2">${dd(e.d)}</td><td class="pr-2">${esc(e.l)}${e.rv?" (reversed)":""}</td><td class="text-right">${e.deb?rs(e.deb):""}</td><td class="text-right">${e.cr?rs(e.cr):""}</td><td class="text-right">${rs(e.bal)}</td></tr>`).join("")}</table></div>
+<p class="k mt-2 text-right text-lg font-extrabold">Balance due: ${rs(c.balance)}</p>${gap?'<p class="text-xs opacity-70">Note: the recorded balance includes entries that are not listed above (opening balance or adjustment).</p>':""}${os.length?`<h3 class="mt-2 font-bold">Outstanding by date</h3>${os.map(x=>`<p class="k flex justify-between"><span>${dd(x.created_at)} · ${esc(x.bill_no)}</span><span>${rs(x.open)}</span></p>`).join("")}`:'<p class="mt-2 font-bold">All settled ✓</p>'}
+<div class="mt-3 flex gap-2 print:hidden"><button class="b flex-1" onclick="print()">Print / Save PDF</button><button class="b b2 flex-1" onclick="S.st=null;render()">${t("close")}</button></div></div></div>`};
+async function partPay(id,no){const a=+prompt("Amount received now against "+no+" (₹). Enter 0 if the full amount is udhaar:","0");if(!(a>0))return;
+ const{error}=await sb.rpc("receive_payment",{p_customer:id,p_amount:a,p_method:"cash",p_note:"Paid at sale "+no});say(error?"Bill saved, but the payment was not recorded: "+errm(error):"Bill "+no+" saved. Part payment "+rs(a)+" recorded.",!error)}
+function render(){if(S.view==="billing")S.cart=S.cart.filter(l=>S.P.some(p=>p.id===l.id));let body;
+ if(!sb)body=`<div class="c mx-auto mt-10 max-w-lg space-y-2"><h2 class="text-xl font-extrabold">Setup needed</h2><p>Open this file and set <code>SUPABASE_URL</code> and <code>SUPABASE_ANON_KEY</code> at the top of the script. Then run <code>0001_core_schema.sql</code> in the Supabase SQL editor. Never put the service_role key here.</p></div>`;
+ else body=V[S.view]?V[S.view]():"";
+ const logged=S.user&&S.biz;
+ app.innerHTML=(logged?`<header class="sticky top-0 z-10 bg-[var(--a)] text-white"><div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3"><b class="text-lg">${esc(S.biz.name)}</b>
+ <nav class="flex w-full gap-1 overflow-x-auto whitespace-nowrap text-sm font-semibold sm:w-auto">${NAV.concat(S.isAdmin?[["admin"]]:[]).filter(n=>S.role!=="cashier"||!["reports","settings"].includes(n[0])).map(n=>`<button class="rounded-lg px-3 py-1 ${S.view===n[0]?"bg-white/25":""}" onclick="go('${n[0]}')">${t(n[0])}</button>`).join("")}<button class="rounded-lg px-3 py-1" onclick="logout()">${t("logout")}</button></nav></div></header>`:"")+
+ `<main class="mx-auto max-w-6xl px-4 py-5">${logged&&S.view!=="subscription"?banner():""}${S.msg?`<p class="mb-3 rounded-lg p-3 font-semibold ${S.ok?"bg-green-500/20":"bg-red-500/20"}">${esc(S.msg)}</p>`:""}${body}</main>${S.rc?receipt(S.rc):""}${S.led?ledger2():""}${S.pf?payForm():""}${S.cf?custForm():""}${S.st?stmt():""}`;S.msg="";if(S.view==="billing"&&!S.rc&&!S.led&&!$("#scanwrap")&&matchMedia("(pointer:fine)").matches)$("#sq")?.focus()}
+addEventListener("unhandledrejection",e=>{say("Error: "+(e.reason?.message||e.reason));render()});
+boot();
+</script></body></html>
