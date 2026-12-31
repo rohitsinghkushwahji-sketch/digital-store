@@ -315,5 +315,44 @@ function render(){if(S.view==="billing")S.cart=S.cart.filter(l=>S.P.some(p=>p.id
  <nav class="flex w-full gap-1 overflow-x-auto whitespace-nowrap text-sm font-semibold sm:w-auto">${NAV.concat(S.isAdmin?[["admin"]]:[]).filter(n=>S.role!=="cashier"||!["reports","settings"].includes(n[0])).map(n=>`<button class="rounded-lg px-3 py-1 ${S.view===n[0]?"bg-white/25":""}" onclick="go('${n[0]}')">${t(n[0])}</button>`).join("")}<button class="rounded-lg px-3 py-1" onclick="logout()">${t("logout")}</button></nav></div></header>`:"")+
  `<main class="mx-auto max-w-6xl px-4 py-5">${logged&&S.view!=="subscription"?banner():""}${S.msg?`<p class="mb-3 rounded-lg p-3 font-semibold ${S.ok?"bg-green-500/20":"bg-red-500/20"}">${esc(S.msg)}</p>`:""}${body}</main>${S.rc?receipt(S.rc):""}${S.led?ledger2():""}${S.pf?payForm():""}${S.cf?custForm():""}${S.st?stmt():""}`;S.msg="";if(S.view==="billing"&&!S.rc&&!S.led&&!$("#scanwrap")&&matchMedia("(pointer:fine)").matches)$("#sq")?.focus()}
 addEventListener("unhandledrejection",e=>{say("Error: "+(e.reason?.message||e.reason));render()});
+/* ===== voice udhaar ===== */
+S.vu=null;let VR=null;
+const NW={ek:1,do:2,teen:3,char:4,chaar:4,paanch:5,panch:5,chhe:6,saat:7,aath:8,nau:9,das:10,bees:20,pachas:50,pachaas:50,dedh:1.5,dhai:2.5,"एक":1,"दो":2,"तीन":3,"चार":4,"पांच":5,"पाँच":5,"छह":6,"सात":7,"आठ":8,"नौ":9,"दस":10,"बीस":20,"पचास":50,"डेढ़":1.5,"ढाई":2.5};
+const MUL={sau:100,hundred:100,"सौ":100,hazar:1000,hazaar:1000,thousand:1000,"हजार":1000,"हज़ार":1000};
+function vAmt(s){s=s.toLowerCase().replace(/[०-९]/g,d=>"०१२३४५६७८९".indexOf(d)).replace(/(\d),(?=\d)/g,"$1").replace(/₹\s*(\d+(\.\d+)?)/g,"$1 rupaye");
+ const w=s.split(/\s+/),N=[];let cur=null,tot=0;
+ const end=i=>{if(cur!==null||tot){N.push({n:tot+(cur||0),r:/^(₹|rs|rupa|rupe|रुप|रूप)/.test(w[i]||"")});cur=null;tot=0}};
+ w.forEach((x,i)=>{if(/^\d+(\.\d+)?$/.test(x)){if(cur!==null)end(i);cur=+x}else if(x in NW&&(w[i+1]in MUL||/^(rupa|rupe|रुप|रूप)/.test(w[i+1]||""))){cur=NW[x]}else if(x in MUL&&(cur!==null||tot||["ko","को",undefined].includes(w[i-1]))){tot+=(cur===null?1:cur)*MUL[x];cur=null}else end(i)});end(w.length);
+ const m=N.filter(a=>a.r);return m.length===1?m[0].n:N.length===1?N[0].n:""}
+const DV=Object.fromEntries([..."कखगघचछजझटठडढणतथदधनपफबभमयरलवशषसहं"].map((c,i)=>[c,"k kh g gh ch chh j jh t th d dh n t th d dh n p f b bh m y r l v sh sh s h n".split(" ")[i]]));
+const skel=s=>" "+String(s).toLowerCase().replace(/[\u0900-\u097f]/g,c=>DV[c]||(c===" "?" ":"")).replace(/w/g,"v").replace(/[aeiou]/g,"").replace(/(.)\1+/g,"$1").replace(/\s+/g," ").trim()+" ";
+function vCust(s){const k=skel(s),m=S.C.filter(c=>skel(c.name).trim().length>1&&k.includes(skel(c.name)));return m.length===1?m[0].id:""}
+function vuOpen(){S.vu={lang:"hi-IN",text:"",cid:"",amt:"",note:""};render()}
+function vuClose(){if(VR){VR.onend=VR.onresult=VR.onerror=null;VR.abort();VR=null}S.vu=null;render()}
+function vuListen(){const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){S.vu.err="Is browser mein voice support nahi hai. Chrome try karein, ya neeche type karein.";return render()}
+ if(VR)return VR.stop();VR=new R();VR.lang=S.vu.lang;S.vu.err="";
+ VR.onresult=e=>{vuParse(e.results[0][0].transcript)};
+ VR.onerror=e=>{if(S.vu)S.vu.err=e.error==="not-allowed"?"Mic ki permission allow karein.":"Awaaz samajh nahi aayi, dobara bolein."};
+ VR.onend=()=>{VR=null;render()};VR.start();render()}
+function vuParse(x){const u=S.vu;u.text=x;u.amt=vAmt(x);u.cid=vCust(x);u.note=x;
+ u.err=/\b(jama|wapas)\b|जमा|वापस|(\bne\b|ने).*(diye|diya|दिए|दिया)/i.test(x)?"Yeh payment lag rahi hai. Paise mile hain to 'Receive payment' use karein.":"";render()}
+const vuForm=()=>{const u=S.vu;return mdl(`<h2 class="text-lg font-extrabold">🎤 Voice udhaar</h2>
+<select class="in" onchange="S.vu.lang=this.value"><option value="hi-IN" ${u.lang==="hi-IN"?"selected":""}>हिन्दी / Hinglish</option><option value="en-IN" ${u.lang==="en-IN"?"selected":""}>English</option></select>
+<button class="b w-full" onclick="vuListen()">${VR?"Sun raha hoon… (rokne ke liye dabayein)":"Bolna shuru karein"}</button>
+<p class="text-xs opacity-70">Jaise: “Ramesh ko 500 rupaye udhaar”</p>${u.err?`<p class="rounded-lg bg-red-500/20 p-2 text-sm">${esc(u.err)}</p>`:""}
+<label class="text-xs">Suna gaya / type karein<input class="in" value="${esc(u.text)}" onchange="vuParse(this.value)"></label>
+<label class="text-xs">Grahak<select class="in" onchange="S.vu.cid=this.value"><option value="">Grahak chunein</option>${S.C.map(c=>`<option value="${c.id}" ${u.cid===c.id?"selected":""}>${esc(c.name)} ${esc(c.mobile||"")}</option>`).join("")}</select></label>
+<label class="text-xs">Raqam ₹<input type="number" min="0.01" step="any" class="in" value="${u.amt}" oninput="S.vu.amt=this.value"></label>
+<label class="text-xs">Note<input class="in" value="${esc(u.note)}" oninput="S.vu.note=this.value"></label>
+<p class="text-xs opacity-70">Date aur time save karte waqt apne aap lagega. Naya grahak pehle “+ New customer” se jodein.</p>
+<div class="flex gap-2"><button class="b flex-1" onclick="vuSave(this)">Udhaar save karein</button><button class="b b2" onclick="vuClose()">Cancel</button></div>`)};
+async function vuSave(btn){const u=S.vu,a=r2(+u.amt),c=S.C.find(x=>x.id===u.cid);if(!c)return alert("Grahak chunein.");if(!(a>0))return alert("Raqam bharein.");if(!confirm(c.name+" ko "+rs(a)+" udhaar save karein?"))return;btn.disabled=true;
+ const{data,error}=await sb.from("udhaar_entries").insert({business_id:S.biz.id,customer_id:c.id,amount:a,note:u.note||null,spoken_text:u.text||null}).select("created_at").single();
+ if(error){btn.disabled=false;return alert(errm(error))}say(rs(a)+" udhaar save hua, "+fmt(data.created_at),true);S.vu=null;await go("customers")}
+const vuRow=x=>({id:x.id,customer_id:x.customer_id,total:+x.amount,created_at:x.created_at,bill_no:"Voice, "+fmt(x.created_at)+(x.note?": "+x.note:"")});
+const _l4=load2;load2=async()=>{await _l4();if(S.view==="customers"){const r=await sb.from("udhaar_entries").select("*").eq("business_id",S.biz.id).order("created_at").range(0,999);if(r.error)return say(errm(r.error));S.CB=[...S.CB,...r.data.map(vuRow)].sort((a,b)=>new Date(a.created_at)-new Date(b.created_at))}};
+const _lo=ledOpen;ledOpen=async id=>{await _lo(id);if(S.led){const r=await sb.from("udhaar_entries").select("*").eq("customer_id",id);if(r.error){S.led=null;say(errm(r.error))}else S.led.B=[...S.led.B,...r.data.map(vuRow)];render()}};
+const _vc=V.customers;V.customers=()=>`<button class="b mb-3 w-full" onclick="vuOpen()">🎤 Voice se udhaar likhein</button>`+_vc();
+const _rn=render;render=()=>{_rn();if(S.vu)app.insertAdjacentHTML("beforeend",vuForm())};
 boot();
 </script></body></html>
