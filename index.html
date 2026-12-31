@@ -77,6 +77,51 @@ const line=l=>{const p=S.P.find(x=>x.id===l.id),t=r2(l.q*p.selling_price);return
 function calc(){const L=S.cart.map(line),s=r2(sum(L,l=>l.t)),x=r2(sum(L,l=>l.x));return{s,x,tot:Math.max(0,r2(s+x-S.disc))}}
 function addP(id,q=1){const l=S.cart.find(x=>x.id===id);if(l){l.q=Math.round((l.q+q)*1000)/1000;if(l.q<=0)S.cart=S.cart.filter(x=>x!==l)}else if(q>0)S.cart.push({id,q});{const p=S.P.find(x=>x.id===id),c=S.cart.find(x=>x.id===id);if(p&&c&&c.q>+p.stock)say("Only "+p.stock+" "+p.unit+" of "+p.name+" in stock.")}render()}
 function sres(){const q=v("sq").toLowerCase();$("#sr").innerHTML=q?S.P.filter(p=>(p.name+(p.barcode||"")).toLowerCase().includes(q)).slice(0,8).map(p=>`<button class="b b2 m-1" onclick="addP('${p.id}')">${esc(p.name)} · ${rs(p.selling_price)} · ${p.stock} ${esc(p.unit)}</button>`).join(""):""}
+/* Manual product add: type a product name and select it; barcode/camera is not required. */
+function manualProductOpen(){
+ if($("#manualProductWrap"))return;
+ document.body.insertAdjacentHTML("beforeend",`<div id="manualProductWrap" class="fixed inset-0 z-40 grid place-items-center overflow-auto bg-black/70 p-3" onclick="if(event.target===this)manualProductClose()"><div class="c w-full max-w-lg space-y-3"><div class="flex items-center justify-between gap-2"><h3 class="text-lg font-extrabold">Manually add product</h3><button class="b b2" onclick="manualProductClose()">Close</button></div><p class="text-sm opacity-70">Enter a product name and selling price. Barcode or scanner is not required. The product will be saved to your product list and added to this bill.</p><label class="block text-sm font-semibold">Product name</label><input id="manualProductName" class="in" type="text" placeholder="Enter product name" maxlength="120" autocomplete="off"><label class="block text-sm font-semibold">Selling price (₹)</label><input id="manualProductPrice" class="in" type="number" min="0" step="0.01" placeholder="Enter price"><label class="block text-sm font-semibold">Opening quantity</label><input id="manualProductQty" class="in" type="number" min="0.001" step="0.001" value="1" placeholder="Enter quantity"><button class="b w-full" onclick="manualProductCreate()">Add product to bill</button><div id="manualProductResults" class="max-h-48 space-y-2 overflow-auto"></div></div></div>`);
+ $("#manualProductName")?.focus();
+}
+async function manualProductCreate(){
+ const name=($("#manualProductName")?.value||"").trim(),price=$("#manualProductPrice")?.value,qty=Number($("#manualProductQty")?.value);
+ if(!name)return alert("Enter product name.");
+ if(price===""||!Number.isFinite(Number(price))||Number(price)<0)return alert("Enter a valid selling price.");
+ if(!Number.isFinite(qty)||qty<=0)return alert("Enter a valid opening quantity.");
+ const btn=$("#manualProductWrap button.b.w-full");
+ const status=msg=>{if(btn)btn.textContent=msg;};
+ if(btn){btn.disabled=true;status("Saving product…");}
+ const timeout=(promise,label)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error(label+" is taking too long. Check your internet connection and Supabase status, then try again.")),20000))]);
+ try{
+  const insertResult=await timeout(sb.from("products").insert({business_id:S.biz.id,name,selling_price:Number(price),purchase_price:0,tax_rate:0,unit:"pcs",min_stock:0,barcode:null}).select("id").single(),"Product save");
+  const{data,error}=insertResult;
+  if(error)throw new Error(errm(error));
+  status("Adding stock…");
+  const stockResult=await timeout(sb.rpc("adjust_stock",{p_product:data.id,p_delta:qty,p_reason:"opening",p_note:"Manually added during billing"}),"Stock update");
+  if(stockResult.error)throw new Error("Product was saved, but stock update failed: "+errm(stockResult.error)+". Open Products and adjust stock.");
+  status("Refreshing product list…");
+  await load();
+  manualProductClose();
+  addP(data.id,qty);
+  say(name+" added to product list and bill.",true);
+  render();
+ }catch(e){
+  if(btn){btn.disabled=false;status("Retry / Add product to bill");}
+  const message=e?.message||"Unknown error while adding product.";
+  const box=$("#manualProductResults");
+  if(box)box.innerHTML=`<p class="text-sm text-red-600">${esc(message)}</p>`;
+  alert(message);
+ }
+}
+function manualProductSearch(){
+ const q=($("#manualProductName")?.value||"").trim().toLowerCase(),box=$("#manualProductResults");if(!box)return;
+ if(!q){box.innerHTML="";return}
+ const matches=S.P.filter(p=>p.name.toLowerCase().includes(q)).slice(0,10);
+ box.innerHTML=matches.map(p=>`<button class="b b2 flex w-full items-center justify-between gap-3 text-left" onclick="manualProductSelect('${p.id}')"><span>${esc(p.name)}</span><b>${rs(p.selling_price)}</b></button>`).join("");
+}
+function manualProductSelect(id){const p=S.P.find(x=>x.id===id);if(!p)return;manualProductClose();addP(id);say(p.name+" added to bill.",true);render()}
+function manualProductClose(){$("#manualProductWrap")?.remove()}
+
 
 async function addC(){const name=(prompt("Customer name:")||"").trim();if(!name)return;const m=(prompt("Mobile (10 digits, optional):")||"").trim();if(m&&!/^\d{10}$/.test(m))return alert("Mobile must be exactly 10 digits.");
  const{data,error}=await sb.from("customers").insert({business_id:S.biz.id,name,mobile:m||null}).select("id").single();if(error)return say(errm(error)),render();S.cust=data.id;await load();render()}
@@ -118,7 +163,7 @@ dashboard(){const ok=S.B.filter(b=>b.status!=="cancelled"),td=new Date().toDateS
  <div class="c"><h2 class="font-extrabold">Recent bills</h2>${S.B.slice(0,8).map(b=>`<div class="flex items-center justify-between gap-2 border-b border-[var(--ln)] py-1 text-sm"><span class="${b.status==="cancelled"?"line-through opacity-60":""}">${esc(b.bill_no)} · ${esc(b.customer_name||"Walk-in")} · <b>${rs(b.total)}</b></span>
  <span class="flex gap-1"><button class="b b2 !px-2 !py-0.5" onclick="showBill('${b.id}')">View</button>${b.status!=="cancelled"&&S.role!=="cashier"?`<button class="b b2 !px-2 !py-0.5" onclick="cancelB('${b.id}')">Cancel</button>`:""}</span></div>`).join("")||"<p class='opacity-70'>No bills yet.</p>"}</div></div>`},
 billing(){const m=calc();return warn()+`<div class="grid gap-4 lg:grid-cols-2"><div class="c space-y-2"><h2 class="font-extrabold">Add items</h2>
- <div class="flex gap-2"><input id="sq" class="in min-w-0" placeholder="Search name/barcode, or use USB scanner" oninput="sres()" onkeydown="sk(event)" autofocus><button class="b whitespace-nowrap" onclick="scanOpen('bill')">📷 Scan</button></div><div id="sr"></div>
+ <div class="flex gap-2"><input id="sq" class="in min-w-0" placeholder="Search name/barcode, or use USB scanner" oninput="sres()" onkeydown="sk(event)" autofocus><button class="b whitespace-nowrap" onclick="scanOpen('bill')">📷 Scan</button><button class="b b2 whitespace-nowrap" onclick="manualProductOpen()">⌨ Manual add</button></div><div id="sr"></div>
  <p class="pt-2 text-xs opacity-70">Voice billing arrives in Phase 3. Prices and tax are always taken from the database when the bill is saved.</p></div>
  <div class="c"><h2 class="text-xl font-extrabold">Bill</h2>${S.cart.map(l=>{const x=line(l);return `<div class="flex items-center justify-between gap-2 border-b border-[var(--ln)] py-2"><div class="min-w-0"><p class="truncate font-bold">${esc(x.p.name)}</p><p class="text-xs opacity-70">${rs(x.p.selling_price)} / ${esc(x.p.unit)}${l.q>x.p.stock?" · ⚠ stock "+x.p.stock:""}</p></div>
  <div class="flex items-center gap-1"><button class="b b2 !px-2" onclick="addP('${l.id}',-1)">−</button><input type="number" min="0" step="any" class="in k !w-16 !px-1 text-center" value="${l.q}" onchange="setQ('${l.id}',this.value)" aria-label="Quantity"><button class="b b2 !px-2" onclick="addP('${l.id}',1)">+</button><b class="k w-20 text-right">${rs(x.t)}</b></div></div>`}).join("")||"<p class='py-4 opacity-70'>No items yet.</p>"}
@@ -130,7 +175,7 @@ billing(){const m=calc();return warn()+`<div class="grid gap-4 lg:grid-cols-2"><
 products(){const e=S.editId?S.P.find(p=>p.id===S.editId)||{}:{},F=[["pn","Name","text",e.name],["pp","Selling price ₹","number",e.selling_price],["pco","Purchase price ₹","number",e.purchase_price],["ptx","Tax % (0 if none)","number",e.tax_rate],["pu","Unit (kg, pcs, L)","text",e.unit],["pm","Low-stock alert at","number",e.min_stock],["pb","Barcode","text",e.barcode]];
  if(!S.editId)F.push(["ps","Opening stock","number",""]);
  return warn()+`<div class="c grid gap-2 sm:grid-cols-2">${F.map(f=>`<label class="text-xs opacity-80">${f[1]}<input id="${f[0]}" type="${f[2]}" step="any" class="in" value="${esc(f[3])}"></label>`).join("")}
- <div class="flex items-end gap-2"><button class="b" onclick="saveP()">${S.editId?"Update":"Add product"}</button>${S.editId?'<button class="b b2" onclick="S.editId=null;render()">Cancel</button>':""}<button class="b b2" onclick="scanFor('pb')">📷 Scan barcode</button><button class="b b2" onclick="csv()">Export CSV</button></div></div>
+ <div class="flex items-end gap-2"><button class="b" onclick="saveP()">${S.editId?"Update":"Add product"}</button>${S.editId?'<button class="b b2" onclick="S.editId=null;render()">Cancel</button>':""}<button class="b b2" onclick="scanFor('pb')">📷 Scan barcode</button><button class="b b2" onclick="document.getElementById('pb').focus();document.getElementById('pb').scrollIntoView({behavior:'smooth',block:'center'})">⌨ Enter barcode manually</button><button class="b b2" onclick="csv()">Export CSV</button></div></div>
  <div class="mt-3 space-y-2">${S.P.map(p=>`<div class="c flex flex-wrap items-center justify-between gap-2"><div><p class="font-bold">${esc(p.name)}</p><p class="k text-sm ${+p.stock<=+p.min_stock?"font-bold text-amber-600":"opacity-70"}">${rs(p.selling_price)} · stock ${p.stock} ${esc(p.unit)}${+p.stock<=+p.min_stock?" · LOW":""}</p></div>
  <div class="flex gap-2"><button class="b b2" onclick="adj('${p.id}')">± Stock</button><button class="b b2" onclick="S.editId='${p.id}';render();scrollTo(0,0)">Edit</button><button class="b b2" onclick="deact('${p.id}')">Remove</button></div></div>`).join("")||"<p class='opacity-70'>No products yet. Add your first one above.</p>"}</div>`}};
 /* ===== v2 features: language, theme, customers+udhaar, bill history, reports, settings ===== */
@@ -252,13 +297,15 @@ function sk(e){if(e.key!=="Enter")return;const c=v("sq");if(!c)return;const p=by
  const q=c.toLowerCase(),m=S.P.filter(x=>(x.name+(x.barcode||"")).toLowerCase().includes(q));if(m.length===1)return addP(m[0].id);
  if(!m.length){say('No product found for "'+c+'". Check the code or add it in Products.');render()}}
 async function scanOpen(mode,field){if($("#scanwrap"))return;
- document.body.insertAdjacentHTML("beforeend",`<div id="scanwrap" class="fixed inset-0 z-30 grid place-items-center overflow-auto bg-black/70 p-3"><div class="c w-full max-w-md space-y-2"><div class="flex items-center justify-between"><b>📷 Scan barcode</b><button class="b b2 !py-1" onclick="scanClose()">Done</button></div><div id="scanbox" class="overflow-hidden rounded-lg bg-black"></div><p id="scanmsg" class="min-h-[2.5rem] text-sm font-semibold"></p><div id="scx" class="flex flex-wrap gap-2"></div><div class="flex gap-2"><input id="scm" class="in k" placeholder="Or type the barcode" autocomplete="off" onkeydown="if(event.key==='Enter')manualCode()"><button class="b" onclick="manualCode()">Go</button></div></div></div>`);
+ document.body.insertAdjacentHTML("beforeend",`<div id="scanwrap" class="fixed inset-0 z-30 grid place-items-center overflow-auto bg-black/70 p-3"><div class="c w-full max-w-md space-y-2"><div class="flex items-center justify-between"><b>Barcode input</b><button class="b b2 !py-1" onclick="scanClose()">Done</button></div><div class="flex flex-wrap gap-2"><button class="b b2" onclick="manualEntryMode()">⌨ Manual entry</button><button class="b b2" onclick="showCameraMode()">📷 Use camera</button></div><div id="scanbox" class="overflow-hidden rounded-lg bg-black"></div><p id="scanmsg" class="min-h-[2.5rem] text-sm font-semibold">Scan a barcode or choose manual entry.</p><div id="scx" class="flex flex-wrap gap-2"></div><div class="flex gap-2"><input id="scm" class="in k" placeholder="Type barcode number manually" autocomplete="off" onkeydown="if(event.key==='Enter')manualCode()"><button class="b" onclick="manualCode()">Add / Go</button></div><p class="text-xs opacity-70">Camera is optional. You can type the barcode and submit it anytime.</p></div></div>`);
  S.scan={mode,field};scMsg("Starting camera…");
  if(!window.Html5Qrcode)return scMsg("Scanner could not load (check internet). Type the barcode below.",1);
  try{const F=Html5QrcodeSupportedFormats,f=["EAN_13","EAN_8","UPC_A","UPC_E","CODE_128","CODE_39","CODE_93","ITF","CODABAR","QR_CODE"].map(k=>F[k]).filter(x=>x!==undefined);
   SC=new Html5Qrcode("scanbox",{formatsToSupport:f,experimentalFeatures:{useBarCodeDetector:true},verbose:false});
   await SC.start({facingMode:"environment"},{fps:10,qrbox:{width:280,height:140}},onCode,()=>{});scMsg("Point the camera at a barcode.")}
  catch(e){scMsg(/denied|permission/i.test(String(e))?"Camera permission denied. Allow camera access, or type the barcode below.":"Camera not available (needs HTTPS and a camera). Type the barcode below.",1)}}
+function manualEntryMode(){const b=$("#scanbox");if(b)b.classList.add("hidden");$("#scm")?.focus();scMsg("Manual mode: type the barcode above and press Add / Go.")}
+function showCameraMode(){const b=$("#scanbox");if(b)b.classList.remove("hidden");$("#scm")?.focus();scMsg("Camera mode selected. If the camera is not running, close and reopen Scan.")}
 async function scanClose(){try{if(SC){await SC.stop();SC.clear()}}catch(e){}SC=null;S.scan=null;$("#scanwrap")?.remove()}
 function onCode(c){c=String(c).trim();if(!c||(c===lastC&&Date.now()-lastT<2000))return;lastC=c;lastT=Date.now();handleCode(c)}
 function manualCode(){const c=($("#scm").value||"").trim();if(c){lastC="";handleCode(c);$("#scm").value=""}}
