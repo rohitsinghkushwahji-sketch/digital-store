@@ -403,11 +403,12 @@ const _vc=V.customers;V.customers=()=>`<button class="b mb-3 w-full" onclick="vu
 const _rn=render;render=()=>{_rn();if(S.vu)app.insertAdjacentHTML("beforeend",vuForm())};
 /* ===== mic inside every typing field (typing always works; voice is optional) ===== */
 (()=>{
-const C={sp:"hi-IN"};
+const C={sp:"hi-IN"};try{C.sp=localStorage.v_sp==="en-IN"?"en-IN":"hi-IN"}catch(e){}
+const LB=()=>C.sp==="en-IN"?"EN":"हिं";
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const FIELD="input:not([type=password]):not([type=email]):not([type=date]):not([type=hidden]):not([class*='!w-']),textarea";
 let rec=null,tm;
-document.head.insertAdjacentHTML("beforeend",'<style>.vw{position:relative;display:block;flex:1 1 auto;min-width:0}.vw>input,.vw>textarea{padding-right:2.8rem}.vm{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:2.2rem;height:2.2rem;border-radius:.5rem}.vm.on{background:#dc2626}@media print{.vm,#vxM{display:none!important}}</style>');
+document.head.insertAdjacentHTML("beforeend",'<style>.vw{position:relative;display:block;flex:1 1 auto;min-width:0}.vw>input,.vw>textarea{padding-right:5.4rem}.vl{position:absolute;right:2.7rem;top:50%;transform:translateY(-50%);height:2.2rem;min-width:2.4rem;border-radius:.5rem;font-size:.8rem;font-weight:700;border:1px solid var(--ln)}.vm{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:2.2rem;height:2.2rem;border-radius:.5rem}.vm.on{background:#dc2626}@media print{.vm,.vl,#vxM{display:none!important}}</style>');
 document.body.insertAdjacentHTML("beforeend",'<p id="vxM" class="c text-sm font-semibold" role="status" style="display:none;position:fixed;left:12px;right:12px;bottom:12px;z-index:60;max-width:28rem;margin:auto"></p>');
 const msg=(m,keep)=>{const e=document.getElementById("vxM");e.textContent=m;e.style.display=m?"":"none";clearTimeout(tm);if(!keep)tm=setTimeout(()=>e.style.display="none",7000)};
 const reply=m=>msg(m);
@@ -446,31 +447,7 @@ async function fill(e,text){
  else if(e.id==="sg")val=val.replace(/\s/g,"").toUpperCase();
  if(!e.isConnected)return reply("Screen badal gayi, dobara bolein.");
  put(e,val);reply("Likha: "+val)}
-let useBrowser=false,busy=false;
-async function listen(e,b){
- if(rec){rec.stop();return}
- if(useBrowser||!window.MediaRecorder)return listenBrowser(e,b);
- if(busy)return;busy=true;
- let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(x){busy=false;return msg("Mic ki permission allow karein.")}
- const mr=new MediaRecorder(stream),parts=[],ac=new(window.AudioContext||window.webkitAudioContext)(),an=ac.createAnalyser(),d=new Uint8Array(2048);
- ac.createMediaStreamSource(stream).connect(an);ac.resume();
- const start=Date.now();let spoke=false,quiet=start,cancel=false;
- const timer=setInterval(()=>{an.getByteTimeDomainData(d);const now=Date.now(),vol=Math.sqrt(d.reduce((s,x)=>s+(x-128)**2,0)/d.length);
-  if(vol>4){spoke=true;quiet=now}
-  if(!e.isConnected){cancel=true;rec.stop()}else if((spoke&&now-quiet>1800)||(!spoke&&now-start>6000)||now-start>20000)rec.stop()},100);
- rec={stop:()=>{if(mr.state!=="inactive")mr.stop()},abort:()=>{cancel=true;rec.stop()}};
- mr.ondataavailable=ev=>parts.push(ev.data);
- mr.onstop=async()=>{clearInterval(timer);stream.getTracks().forEach(x=>x.stop());ac.close();rec=null;b.textContent="🎤";b.classList.remove("on");
-  if(cancel){busy=false;return msg("")}
-  const type=mr.mimeType||"audio/webm",f=new FormData();f.append("file",new Blob(parts,{type}),type.includes("mp4")?"a.mp4":type.includes("ogg")?"a.ogg":"a.webm");
-  msg("Samajh raha hoon…",1);
-  try{if(!spoke&&Date.now()-start>5900)return msg("Kuch sunai nahi diya.");
-   const{data,error}=await sb.functions.invoke("transcribe",{body:f});if(error)throw error;
-   if(!data.text)return msg("Kuch samajh nahi aaya.");await fill(e,data.text)}
-  catch(x){useBrowser=true;msg("Auto-detect abhi chalu nahi hai. Mic dobara dabayein (sirf Hindi).")}
-  finally{busy=false}};
- mr.start();b.textContent="⏹";b.classList.add("on");msg("Bolein…",1)}
-function listenBrowser(e,b){
+function listen(e,b){
  if(!SR)return msg("Is browser mein voice support nahi hai. Chrome use karein.");
  if(rec){rec.stop();return}
  let heard="",quiet,failed=false;const r=new SR();rec=r;r.lang=C.sp;r.continuous=true;r.interimResults=true;
@@ -484,7 +461,9 @@ function addMics(){
  document.querySelectorAll(FIELD).forEach(e=>{if(e.parentElement.classList.contains("vw"))return;
   const had=document.activeElement===e,w=document.createElement("span"),b=document.createElement("button");
   w.className="vw";b.type="button";b.className="vm";b.textContent="🎤";b.setAttribute("aria-label","Voice se bharein");
-  b.onclick=ev=>{ev.preventDefault();listen(e,b)};e.replaceWith(w);w.append(e,b);if(had)e.focus()})}
+  b.onclick=ev=>{ev.preventDefault();listen(e,b)};const l=document.createElement("button");l.type="button";l.className="vl";l.textContent=LB();l.setAttribute("aria-label","Bolne ki bhasha badlein");
+  l.onclick=ev=>{ev.preventDefault();if(rec)rec.abort();C.sp=C.sp==="en-IN"?"hi-IN":"en-IN";try{localStorage.v_sp=C.sp}catch(x){}document.querySelectorAll(".vl").forEach(x=>x.textContent=LB());msg(C.sp==="en-IN"?"Ab English mein bolein":"Ab Hindi mein bolein")};
+  e.replaceWith(w);w.append(e,l,b);if(had)e.focus()})}
 new MutationObserver(addMics).observe(document.body,{childList:true,subtree:true});
 })();
 boot();
